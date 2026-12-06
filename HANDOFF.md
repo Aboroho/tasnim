@@ -1,0 +1,84 @@
+# Handoff
+
+## Where the project stands
+
+- **Phase 1 (workspace)** and **Phase 2 (database definition)** are complete.
+- **Phase 3 (API)** is code-complete: every domain module, guards, validation, Swagger, seed and unit tests exist.
+- **Phase 4 (frontend)** is implemented (24 routes) and builds; **runtime integration** (MySQL, API boot, browser QA,
+  Steadfast) has **not** been executed in this sandbox. A CI workflow and smoke script are ready to perform it.
+
+## What was actually executed (do not overstate)
+
+```bash
+cd apps/api
+node scripts/offline-prisma.mjs validate   # 64 models, 29 enums
+./node_modules/.bin/tsc -p tsconfig.json --noEmit   # exit 0
+./node_modules/.bin/jest --runInBand                # 14/14 passing
+
+cd ../../apps/web
+./node_modules/.bin/tsc --noEmit                     # exit 0
+./node_modules/.bin/next build                       # exit 0 — 24 routes
+```
+
+Attempted and blocked here: `prisma generate` (engine download from `binaries.prisma.sh`), MySQL availability, so also
+`nest build`, API boot, migrations, seed, HTTP checks, browser QA and any Steadfast call.
+
+## Exact next task
+
+**Run the runtime verification that this sandbox cannot.**
+
+1. Push the branch / open a PR: `.github/workflows/ci.yml` starts MySQL 8.4, runs `prisma migrate deploy`, seeds,
+   builds and boots the API, then executes `apps/api/scripts/smoke.mjs`. Fix whatever the smoke test reports.
+2. Locally (network + MySQL 8): `pnpm install && pnpm --filter @tasnim/shared build`, `prisma generate`,
+   `prisma migrate deploy`, `prisma:seed`, `pnpm dev:api`, then `pnpm smoke` in another shell.
+3. With the API up, run `pnpm dev:web` and walk the full flow at a phone width and as a non-admin role:
+   catalog setup → product → purchase (costs + receive) → order → confirm → dispatch → courier booking → delivery
+   outcome → return → inspect → exchange → settlement fetch/confirm/correct.
+4. Record the real Steadfast booking and Payment ID payloads; adjust the settlement normalizer only if field names
+   differ, keeping raw snapshots intact.
+5. Update `IMPLEMENTATION_STATUS.md`, `CHANGELOG.md` and this file with observed results.
+
+## Before Phase 4 can be called done
+
+- Run migrations + seed against MySQL 8 and record the result.
+- Boot the API, exercise every endpoint in Swagger/HTTP, and record pass/fail.
+- Build the web app, test on a phone viewport, and verify permission-aware navigation against a non-admin role.
+- Verify one real Steadfast booking and one real Payment ID settlement; record the raw payload shape and adjust the
+  normalizer if the field names differ.
+- Update `IMPLEMENTATION_STATUS.md`, `CHANGELOG.md` and this file at the phase boundary.
+
+## Environment gotchas
+
+- Prisma CLI (`validate/generate/migrate diff`) needs `binaries.prisma.sh`; this sandbox cannot reach it. Use
+  `apps/api/scripts/offline-prisma.mjs` to revalidate schema/types/DDL if you change the schema.
+- The offline generator writes an `index.d.ts` whose runtime import is patched to
+  `@prisma/client/runtime/library`. `tsconfig.json` maps `.prisma/client/*` to `node_modules/.prisma/client/*`. On a machine
+  with network access, `prisma generate` replaces both and the workarounds become harmless.
+- There is no `@prisma/client` runtime `index.js` here, so any test that instantiates Prisma will fail in this sandbox;
+  current tests deliberately cover pure logic only.
+- `pnpm --filter @tasnim/api typecheck` runs `prisma generate` first (correct for CI with network). Offline, invoke `tsc`
+  directly as shown above.
+- No MySQL/Docker/mysqld is installed. Do not claim migrations ran.
+
+## Key files
+
+| Area | Path |
+| --- | --- |
+| Schema (64 models) | `apps/api/prisma/schema.prisma` |
+| Initial migration SQL | `apps/api/prisma/migrations/20261206000000_init/migration.sql` |
+| Seed | `apps/api/prisma/seed.ts` |
+| App wiring | `apps/api/src/app.module.ts`, `src/main.ts` |
+| Money helpers | `apps/api/src/common/money/*` |
+| Inventory ledger | `apps/api/src/modules/inventory/inventory-ledger.service.ts` |
+| WAC | `apps/api/src/modules/inventory/variant-cost.service.ts` |
+| Orders | `apps/api/src/modules/orders/orders.service.ts` |
+| Settlements | `apps/api/src/modules/settlements/settlements.service.ts` |
+| Courier adapter | `apps/api/src/modules/couriers/steadfast.provider.ts` |
+| Permissions catalog | `packages/shared/src/permissions.ts` |
+
+## Default credentials / config
+
+- Admin email: `SEED_ADMIN_EMAIL` (default `admin@tasnim.local`)
+- Admin password: `SEED_ADMIN_PASSWORD` (default `ChangeMe123!`, must change on first login)
+- Two stores seeded: `DHAKA-01`, `ONLINE-01`
+- Channels: FACEBOOK, WEBSITE, OFFLINE, WHATSAPP, PHONE

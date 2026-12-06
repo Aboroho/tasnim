@@ -120,13 +120,23 @@ jobs:
       - name: Build API
         run: pnpm --filter @tasnim/api exec nest build
       - name: Boot API and run smoke test
+        id: smoke
         run: |
           node apps/api/dist/main.js > /tmp/api.log 2>&1 &
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:4000/health > /dev/null; then break; fi
             sleep 2
           done
-          node apps/api/scripts/smoke.mjs
+          node apps/api/scripts/smoke.mjs 2>&1 | tee /tmp/smoke.log; exit ${PIPESTATUS[0]}
+      - name: Surface smoke failures as annotations
+        if: failure()
+        run: |
+          grep -E "FAIL|Smoke test|crash" /tmp/smoke.log | head -60 | while IFS= read -r line; do
+            echo "::error title=smoke::$line"
+          done
       - name: API logs on failure
         if: failure()
-        run: tail -n 200 /tmp/api.log
+        run: |
+          tail -n 120 /tmp/api.log | while IFS= read -r line; do
+            echo "::error title=api-log::$line"
+          done

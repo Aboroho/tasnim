@@ -34,7 +34,15 @@ jobs:
         run: pnpm --filter @tasnim/api prisma:generate
         env:
           DATABASE_URL: mysql://root:root@127.0.0.1:3306/tasnim_test
-      - run: pnpm --filter @tasnim/api exec tsc -p tsconfig.json --noEmit
+      - name: Typecheck
+        id: typecheck
+        run: pnpm --filter @tasnim/api exec tsc -p tsconfig.json --noEmit 2>&1 | tee /tmp/tsc.log; exit ${PIPESTATUS[0]}
+      - name: Surface type errors as annotations
+        if: failure()
+        run: |
+          grep -E "error TS" /tmp/tsc.log | head -80 | while IFS= read -r line; do
+            echo "::error title=tsc::$line"
+          done
       - run: pnpm --filter @tasnim/api test
 
   web-build:
@@ -101,7 +109,14 @@ jobs:
       - name: Apply migrations
         run: pnpm --filter @tasnim/api exec prisma migrate deploy
       - name: Seed
-        run: pnpm --filter @tasnim/api prisma:seed
+        id: seed
+        run: pnpm --filter @tasnim/api prisma:seed 2>&1 | tee /tmp/seed.log; exit ${PIPESTATUS[0]}
+      - name: Surface seed errors as annotations
+        if: failure()
+        run: |
+          tail -n 60 /tmp/seed.log | while IFS= read -r line; do
+            echo "::error title=seed::$line"
+          done
       - name: Build API
         run: pnpm --filter @tasnim/api exec nest build
       - name: Boot API and run smoke test

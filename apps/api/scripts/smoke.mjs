@@ -86,9 +86,25 @@ async function main() {
   check('login sets session cookie', jar.has('tasnim_session'), [...jar.keys()].join(', '));
   check('login sets csrf cookie', jar.has('tasnim_csrf'));
 
+  let activeStoreId = login.payload?.data?.activeStoreId ?? null;
+  const stores = login.payload?.data?.stores ?? [];
+  if (!activeStoreId && stores.length > 0) {
+    const preferred = stores.find((store) => store.isDefault) ?? stores[0];
+    const switched = await request('POST', '/api/v1/auth/switch-store', { storeId: preferred.id });
+    activeStoreId = switched.payload?.data?.activeStoreId ?? null;
+    check('select active store', switched.status < 300 && Boolean(activeStoreId), `HTTP ${switched.status}`);
+  } else {
+    check('active store already selected', Boolean(activeStoreId), activeStoreId ?? 'none');
+  }
+
   const me = await request('GET', '/api/v1/auth/me');
   const permissions = me.payload?.data?.permissions ?? [];
   check('auth/me', me.status === 200 && Array.isArray(permissions), `HTTP ${me.status}, ${permissions.length} permissions`);
+  check(
+    'auth/me exposes the active store',
+    me.payload?.data?.activeStoreId === activeStoreId,
+    `session=${activeStoreId ?? 'none'} me=${me.payload?.data?.activeStoreId ?? 'none'}`,
+  );
   check('admin has * permission', permissions.includes('*') || permissions.includes('settings.manage'));
 
   const readOnly = [
@@ -126,7 +142,11 @@ async function main() {
 
   for (const [path, label] of readOnly) {
     const result = await request('GET', path);
-    check(label, result.status === 200 && result.payload?.success !== false, `HTTP ${result.status} (${result.ms} ms)`);
+    const failureDetail =
+      result.status === 200
+        ? `${result.ms} ms`
+        : `HTTP ${result.status} ${result.payload?.error?.code ?? ''} ${result.payload?.error?.message ?? ''}`.trim();
+    check(label, result.status === 200 && result.payload?.success !== false, failureDetail);
     if (result.status === 200 && path === '/api/v1/orders/meta') {
       check('order meta has channels', Array.isArray(result.payload?.data?.channels) && result.payload.data.channels.length > 0);
       check('order meta has defaults', Boolean(result.payload?.data?.defaults?.currency));

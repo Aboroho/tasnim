@@ -36,7 +36,13 @@ function LoginForm() {
     setError(null);
     try {
       const result = await api.post<LoginResponse>('/auth/login', { email, password });
-      setActiveStoreId(result.activeStoreId);
+      let activeStoreId = result.activeStoreId;
+      if (!activeStoreId && result.stores.length > 0) {
+        const preferred = result.stores.find((store) => store.isDefault) ?? result.stores[0];
+        const switched = await api.post<{ activeStoreId: string | null }>('/auth/switch-store', { storeId: preferred.id });
+        activeStoreId = switched.activeStoreId;
+      }
+      setActiveStoreId(activeStoreId);
       const next = params.get('next');
       router.replace(next && next.startsWith('/') ? next : '/dashboard');
       router.refresh();

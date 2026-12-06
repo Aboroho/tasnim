@@ -60,6 +60,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     },
   });
 
+  const autoSelected = React.useRef(false);
+  React.useEffect(() => {
+    const me = meQuery.data;
+    if (!me || me.activeStoreId || me.stores.length === 0 || autoSelected.current) return;
+    autoSelected.current = true;
+    const preferred = me.stores.find((store) => store.isDefault) ?? me.stores[0];
+    switchMutation.mutate(preferred.id, {
+      onError: () => {
+        autoSelected.current = false;
+      },
+    });
+    // switchMutation is stable enough for this one-shot selection.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meQuery.data]);
+
   const logoutMutation = useMutation({
     mutationFn: () => api.post('/auth/logout'),
     onSettled: () => {

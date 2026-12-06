@@ -15,8 +15,8 @@ out/
 .env.*
 !.env.example
 
-# Uploads (runtime business data, never commit)
-uploads/
+# Uploads (runtime business data, never commit; scoped to repo root)
+/uploads/
 
 # Logs
 *.log

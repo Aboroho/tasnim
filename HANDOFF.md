@@ -4,8 +4,9 @@
 
 - **Phase 1 (workspace)** and **Phase 2 (database definition)** are complete.
 - **Phase 3 (API)** is code-complete: every domain module, guards, validation, Swagger, seed and unit tests exist.
-- **Phase 4 (frontend)** is implemented (24 routes) and builds; **runtime integration** (MySQL, API boot, browser QA,
-  Steadfast) has **not** been executed in this sandbox. A CI workflow and smoke script are ready to perform it.
+- **Phase 4 (frontend)** is implemented (24 routes) and builds.
+- **Runtime integration is verified in CI** (PR #1, run 47707113618): MySQL 8.4 migration, seed, API build and boot, and
+  the HTTP smoke test all pass. Browser QA, phone viewport, non-admin roles and live Steadfast calls remain unverified.
 
 ## What was actually executed (do not overstate)
 
@@ -20,32 +21,31 @@ cd ../../apps/web
 ./node_modules/.bin/next build                       # exit 0 — 24 routes
 ```
 
-Attempted and blocked here: `prisma generate` (engine download from `binaries.prisma.sh`), MySQL availability, so also
-`nest build`, API boot, migrations, seed, HTTP checks, browser QA and any Steadfast call.
+Executed in CI (not in this sandbox): `prisma generate`, `prisma migrate deploy`, `prisma:seed`, `nest build`, API boot
+and `scripts/smoke.mjs` — all green in run 47707113618. Blocked here only: `prisma generate` (engine download from
+`binaries.prisma.sh`) and MySQL. Still unverified anywhere: browser/API integration, phone viewport, non-admin roles and
+live Steadfast booking/settlement.
 
 ## Exact next task
 
-**Run the runtime verification that this sandbox cannot.**
+**Do the browser walkthrough against a running API (CI proves the server side; nobody has clicked through the UI).**
 
-1. Push the branch / open a PR: `.github/workflows/ci.yml` starts MySQL 8.4, runs `prisma migrate deploy`, seeds,
-   builds and boots the API, then executes `apps/api/scripts/smoke.mjs`. Fix whatever the smoke test reports.
-2. Locally (network + MySQL 8): `pnpm install && pnpm --filter @tasnim/shared build`, `prisma generate`,
-   `prisma migrate deploy`, `prisma:seed`, `pnpm dev:api`, then `pnpm smoke` in another shell.
-3. With the API up, run `pnpm dev:web` and walk the full flow at a phone width and as a non-admin role:
+1. Locally (network + MySQL 8): `pnpm install && pnpm --filter @tasnim/shared build`, `prisma generate`,
+   `prisma migrate deploy`, `prisma:seed`, `pnpm dev:api`, then `pnpm smoke` in another shell (same script CI runs).
+2. With the API up, run `pnpm dev:web` and walk the full flow at a phone width and as a non-admin role:
    catalog setup → product → purchase (costs + receive) → order → confirm → dispatch → courier booking → delivery
    outcome → return → inspect → exchange → settlement fetch/confirm/correct.
-4. Record the real Steadfast booking and Payment ID payloads; adjust the settlement normalizer only if field names
+3. Record the real Steadfast booking and Payment ID payloads; adjust the settlement normalizer only if field names
    differ, keeping raw snapshots intact.
-5. Update `IMPLEMENTATION_STATUS.md`, `CHANGELOG.md` and this file with observed results.
+4. Update `IMPLEMENTATION_STATUS.md`, `CHANGELOG.md` and this file with observed results.
 
 ## Before Phase 4 can be called done
 
-- Run migrations + seed against MySQL 8 and record the result.
-- Boot the API, exercise every endpoint in Swagger/HTTP, and record pass/fail.
-- Build the web app, test on a phone viewport, and verify permission-aware navigation against a non-admin role.
+- ~~Run migrations + seed against MySQL 8~~ — done in CI run 47707113618.
+- ~~Boot the API and exercise the endpoint surface over HTTP~~ — done by `scripts/smoke.mjs` in the same run.
+- Test the web app in a browser on a phone viewport and verify permission-aware navigation as a non-admin role.
 - Verify one real Steadfast booking and one real Payment ID settlement; record the raw payload shape and adjust the
   normalizer if the field names differ.
-- Update `IMPLEMENTATION_STATUS.md`, `CHANGELOG.md` and this file at the phase boundary.
 
 ## Environment gotchas
 

@@ -1,6 +1,6 @@
 # Implementation Status
 
-_Last updated: 2026-12-06 (Phase 4 — frontend application implemented; build verified, runtime/browser QA still pending)_
+_Last updated: 2026-12-06 (Phase 4 — frontend implemented and built; API runtime verified end-to-end in CI; browser QA and live Steadfast calls still pending)_
 
 ## Honest verification summary
 
@@ -9,15 +9,15 @@ _Last updated: 2026-12-06 (Phase 4 — frontend application implemented; build v
 | `prisma/schema.prisma` parses and produces DDL | ✅ executed | `node scripts/offline-prisma.mjs validate` → `Schema valid: 64 models, 29 enums` |
 | TypeScript API type-check | ✅ executed | `./node_modules/.bin/tsc -p tsconfig.json --noEmit` → exit 0 |
 | API unit tests | ✅ executed | `jest --runInBand` → 4 suites, 14 tests, all passing (pure money/pricing/normalisation/status mapping) |
-| MySQL migration executed | ❌ **not executed** | No MySQL server or Docker in the environment; SQL was generated offline, never applied |
-| Prisma client generated for runtime | ⚠️ partial | Only `.d.ts` types could be generated offline; there is no `index.js` runtime here |
-| `nest build` / API boot | ❌ **not executed** | Runtime client and MySQL are unavailable |
-| Seed executed | ❌ **not executed** | Depends on a live database |
+| MySQL migration executed | ✅ executed (CI) | PR #1 CI run [47707113618](https://github.com/Aboroho/tasnim/actions/runs/47707113618): `prisma migrate deploy` on MySQL 8.4, exit 0 |
+| Prisma client generated for runtime | ✅ executed (CI) | `prisma generate` in CI produced the runtime client used by `nest build` and boot |
+| `nest build` / API boot | ✅ executed (CI) | `nest build` exit 0; `node apps/api/dist/main.js` booted and mapped the full route table |
+| Seed executed | ✅ executed (CI) | `prisma:seed` exit 0 against MySQL 8.4 (admin, stores, catalog and demo rows) |
 | Steadfast live calls | ❌ **not executed** | No API credentials; payloads follow published provider docs and are normalised defensively |
 | Frontend type-check | ✅ executed | `apps/web`: `tsc --noEmit` → exit 0 |
 | Frontend production build | ✅ executed | `apps/web`: `next build` → 24 routes compiled and prerendered, exit 0 |
-| Frontend browser QA / live API integration | ❌ **not executed** | No API boot (no Prisma runtime/MySQL); no browser session was run |
-| CI runtime pipeline | ⏳ defined, not run | `.github/workflows/ci.yml` migrates/seeds/boots on MySQL 8 and runs `scripts/smoke.mjs`; never executed on GitHub from this sandbox |
+| Frontend browser QA / live API integration | ❌ **not executed** | API now boots in CI, but no browser session has been run against it |
+| CI runtime pipeline | ✅ green | Run 47707113618: web build, API typecheck + 14 tests, and MySQL migrate → seed → build → boot → `scripts/smoke.mjs` all pass |
 | Settlement payload field names | ⚠️ unverified | Provider does not publish per-parcel payout field names; normalizer accepts several spellings and stores raw snapshots |
 
 Nothing above that is marked "not executed" may be reported as working until Phase 4 verifies it.
@@ -137,16 +137,17 @@ node --check scripts/smoke.mjs       # smoke script syntax verified
 prisma generate                      # attempted → blocked: binaries.prisma.sh unreachable
 ```
 
-Still not executed: API boot, migrations/seed, HTTP calls from the browser, phone-viewport QA, non-admin role walkthrough,
-and one real Steadfast booking/settlement. `apps/web` calls are typed against the API DTO/service shapes read from this
-repository, not against a running server.
+Executed since: migrations, seed, API build/boot and the HTTP smoke test now pass in CI (run 47707113618), including
+authenticated reads for every listed store. Still not executed: HTTP calls **from the browser**, phone-viewport QA,
+non-admin role walkthrough, and one real Steadfast booking/settlement (CI runs without provider credentials).
 
-## Runtime verification path (ready, blocked only by environment)
+## Runtime verification (executed in CI, not in this sandbox)
 
-- `apps/api/scripts/smoke.mjs` logs in with the seeded admin and exercises health, auth, every read endpoint, order meta,
+- `.github/workflows/ci.yml` runs three jobs on every push/PR: web `tsc` + `next build`; API `tsc` + `jest`; and a
+  MySQL 8.4 runtime job (`prisma migrate deploy` → `prisma:seed` → `nest build` → boot `dist/main.js` → smoke test).
+- `apps/api/scripts/smoke.mjs` logs in with the seeded admin, selects an active store, checks `/auth/me` reflects it, then
+  exercises health, auth rejection, every read endpoint, reports, dashboard, settings, roles/permissions, users, audit,
   variant search, courier ping and bad-password rejection; exits non-zero on any failure.
-- `.github/workflows/ci.yml` provides a MySQL 8.4 service, runs `prisma migrate deploy`, seeds, builds and boots the API,
-  then runs the smoke script; it also type-checks/tests the API and builds the web app on every push/PR.
-- Local attempt in this sandbox: `prisma generate` fails at the engine download
-  (`binaries.prisma.sh` unreachable) and no MySQL server exists, so neither the API nor the smoke test can run here.
-  Do not treat the runtime checklist as passed until CI or a real machine reports green.
+- Latest verified run: PR #1 / run 47707113618 — all three jobs green.
+- `prisma generate` and MySQL still cannot run in this file-only sandbox, so any further runtime claim must come from CI or
+  a real machine.

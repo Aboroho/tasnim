@@ -19,6 +19,18 @@ pre-1.0 and phases are the release boundaries.
 - Runtime verification tooling: `apps/api/scripts/smoke.mjs` + `pnpm smoke`, and GitHub Actions CI with a MySQL 8.4
   service that migrates, seeds, boots and smoke-tests the API and builds the web app.
 - Frontend verification executed: `tsc --noEmit` and `next build` both exit 0 (24 routes).
+- Runtime verification executed in CI (PR #1, run 47707113618): MySQL 8.4 `migrate deploy`, seed, `nest build`, API boot
+  and the HTTP smoke suite all pass.
+
+### Fixed — Phase 4 runtime findings
+
+- Multi-store login left `activeStoreId` empty (the seeded admin belongs to two stores), so every store-scoped endpoint
+  answered `428 ACTIVE_STORE_REQUIRED`. The web login now switches to the default/first store before redirecting, the
+  auth provider heals a restored session the same way, and the smoke test selects a store and asserts `/auth/me`.
+- `GET /reports/sales` returned `500 DATABASE_ERROR`: the daily/monthly series passed `DATE_FORMAT`'s pattern through
+  `Prisma.raw`, producing invalid SQL. The pattern is now a bound parameter.
+- CI annotations now surface the exception stack from `api.log`, and smoke failures print the error code/message, not
+  just the HTTP status.
 
 ### Added — Phase 3 (API)
 

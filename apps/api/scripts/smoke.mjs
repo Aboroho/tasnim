@@ -159,8 +159,8 @@ async function main() {
   const courierPing = await request('GET', '/api/v1/couriers/ping');
   check(
     'courier ping (credentials optional)',
-    [200, 400, 422, 502].includes(courierPing.status),
-    `HTTP ${courierPing.status} — 200 reachable, 502/400 credential/network issue`,
+    [200, 400, 409, 422, 502].includes(courierPing.status),
+    `HTTP ${courierPing.status} ${courierPing.payload?.error?.code ?? ''} — 200 reachable, 502/400 credential/network issue, 409 when Steadfast keys are absent`.trim(),
   );
 
   const badLogin = await request('POST', '/api/v1/auth/login', { email: EMAIL, password: 'definitely-wrong' });

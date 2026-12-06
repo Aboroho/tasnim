@@ -41,7 +41,10 @@ export class ReportsService {
   }
 
   private async dailySeries(storeId: string, range: ResolvedRange, groupBy: 'day' | 'month' = 'day') {
-    const unit = groupBy === 'month' ? Prisma.raw('%Y-%m') : Prisma.raw('%Y-%m-%d');
+    // A bound parameter, not Prisma.raw: DATE_FORMAT's format string must be
+    // quoted, and raw interpolation emitted `DATE_FORMAT(col, %Y-%m-%d)`,
+    // which is invalid SQL.
+    const unit = groupBy === 'month' ? '%Y-%m' : '%Y-%m-%d';
     const rows = await this.prisma.$queryRaw<Array<{ bucket: string; orders: bigint; total: Prisma.Decimal }>>(Prisma.sql`
       SELECT DATE_FORMAT(\`orderDate\`, ${unit}) AS bucket,
              COUNT(*) AS orders,

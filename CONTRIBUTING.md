@@ -23,6 +23,10 @@ pnpm --filter @tasnim/shared build
 pnpm typecheck          # requires network for prisma generate
 pnpm test
 pnpm lint
+
+# with the API running against a seeded MySQL database:
+pnpm smoke       # read-only HTTP checks
+pnpm test:e2e    # write-path business flow (use a non-production database)
 ```
 
 - Work on the current Arena branch; do not create or push other branches.

@@ -1,0 +1,7 @@
+# Current master policy summary (not the missing original BRD)
+
+This file is a dated derivative navigation aid, **not** an original BRD and not a substitute for the owner source. Authoritative full policy is [`../docs/business/business-rules.md`](../docs/business/business-rules.md). The original BRD/master prompt referenced by earlier repo docs was not found in the Git tree and must not be reconstructed without the owner's source.
+
+Approved: Bangladesh women's shoes/bags; BDT; Facebook/Website/Offline launch; two physical stores with independent stock; single-store order fulfillment; business-wide WAC across owned custody; reserve overlay; dispatch custody transfer; delivered-only sale/COGS; physical receipt + inspection before returned stock is sellable; neutral store transfer; immutable movement/audit; approval maker-checker for high-risk stock operations; separate order-level discount (never allocate); double-entry accrual accounting from initial release with July–June fiscal year; authorized manual journals; multiple Payment ID allocations per order.
+
+Unresolved: OPEN-010 order numbering/reservation/status details; OPEN-011 employee defaults/store scopes/payroll; OPEN-012 privacy/retention; OPEN-013 hosting-specific limits; OPEN-014 verified Steadfast contract/stable line identity; accounting chart/mappings/opening balances; tax; shipping/packaging/other charge allocation; high-risk threshold. See decision register.

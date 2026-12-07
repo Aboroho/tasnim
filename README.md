@@ -1,6 +1,6 @@
 # Tasnim — Multi-Store Shoes & Bags Business Management
 
-Production-oriented monorepo for a two-store women's shoes & bags retailer in Bangladesh selling through Facebook, a website, phone/WhatsApp and walk-in traffic.
+Monorepo for a Bangladesh women's shoes & bags retailer. Current owner-approved launch channels are Facebook, Website and Offline, with two physical stores; see `docs/business/business-rules.md` for binding policy and historical compatibility notes.
 
 - **API**: NestJS 11 (TypeScript), Prisma 6, MySQL 8, Swagger, session cookie auth, RBAC, store scoping
 - **Web**: Next.js 15 App Router, Tailwind CSS, shadcn-style Radix components, TanStack Query, React Hook Form + Zod
@@ -59,13 +59,7 @@ The account is created with `mustChangePassword=true`; change it on first login.
 
 ## Data model in one paragraph
 
-Catalog (categories, brands, reusable attributes/values, products, auto-generated variants with `BASE-SKU-COLOR-SIZE`
-SKUs) is business-wide. Stock lives per **store + variant** with separate physical, reserved, in-transit, with-courier,
-awaiting-inspection and damaged columns. Weighted average cost is business-wide. Orders snapshot product names, SKUs and
-prices and track item-level delivery outcomes. Returns require physical receipt before inspection and restock. Courier
-settlements are fetched from the provider by Payment ID, stored with immutable raw snapshots, matched to orders by
-invoice/consignment, confirmed once, and corrected only through an audited correction workflow. Every stock and settlement
-change is an append-only record.
+Catalog and variants are business-wide; stock is per store+variant with reservations as an availability overlay and distinct custody states. WAC includes business-owned custody. Dispatch is custody transfer; delivery recognizes sale/COGS. Order-level discounts stay separate from line discounts. Returns require physical receipt and inspection before sellable restock. Courier settlements use immutable snapshots and explicit allocations; one order may have multiple Payment IDs. Existing schema/service does not yet satisfy all these approved rules. See the policy review and ordered implementation plan before asserting compliance.
 
 ## Conventions
 
@@ -79,6 +73,11 @@ change is an append-only record.
 ## Documentation
 
 - [Business overview](docs/business/overview.md)
+- [Approved business rules](docs/business/business-rules.md)
+- [Open decisions and policy/code review](docs/decisions/OPEN-DECISIONS.md)
+- [Accounting requirements](docs/accounting/accounting-requirements.md)
+- [Operational implementation plan](docs/implementation-plan-operational.md)
+- [Domain specifications](docs/modules/README.md)
 - [Architecture](docs/architecture/overview.md)
 - [Database](docs/database/schema.md)
 - [API reference](docs/api/README.md)

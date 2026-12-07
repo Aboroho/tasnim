@@ -1,25 +1,59 @@
 # Implementation Status
 
-_Last updated: 2026-12-07 (workflow redesign refinement; core build and unit checks run locally; new API endpoints await MySQL/provider runtime verification)_
+## Documentation/policy reconciliation — 2026-12-07
+
+Completed a documentation-only reconciliation on current branch. Authoritative owner-approved policy is in `docs/business/business-rules.md`; open items and preserved unresolved OPEN-006 scope are in `docs/decisions/OPEN-DECISIONS.md`; code/schema gaps and migration hazards are in `docs/decisions/BUSINESS-POLICY-REVIEW.md`; double-entry requirements are in `docs/accounting/accounting-requirements.md`; execution order is `docs/implementation-plan-operational.md` and `prompts/README.md`.
+
+Important approved changes: double-entry accrual accounting required at initial release (July–June; accountant mappings gated); order-level discounts remain separate and are never allocated to lines; WAC includes all owned custody and is not reduced at dispatch; delivery is completed-sale/COGS point; return enters owned quarantine on physical receipt at original cost; multiple settlement Payment IDs/allocations per order. OPEN-010..014, unknown portions of OPEN-006, accountant mappings, tax/charges, privacy/hosting specifics, high-risk thresholds and Steadfast contract remain open.
+
+The initial policy-reconciliation pass was documentation-only; a follow-on implementation pass then updated order discount persistence, WAC event timing, and settlement allocation multiplicity. The application/schema changes have not been applied to MySQL, and historical CI evidence below predates these policy changes. Original BRD and referenced master prompt were absent from tracked files; neither was reconstructed/modified, and no BRD checksum is claimed.
+
+_Last updated: 2026-12-07 (policy reconciliation plus partial accounting/order/WAC/settlement implementation; current additive migrations await MySQL)_
+
+### Follow-on implementation changes and verification (2026-12-07)
+
+- `Order.orderDiscount` is nullable for legacy safety; create persists it for new orders. Legacy pricing edits require a reviewed explicit order discount. No old aggregate values were decomposed.
+- Dispatch no longer reduces WAC. Confirmed delivery reduces owned WAC and appends a `SALE_DELIVERED` cost-ledger entry. Customer physical return receipt restores WAC from the stored order-item snapshot; inspection no longer controls that addition. The order-item cost snapshot is captured at order creation, not per delivery tranche, and the return service still falls back to current average when absent; exact dispatch-cost linkage remains incomplete.
+- Settlement allocation model permits multiple historical allocations per provider line; service permits multiple active lines/payment IDs per order, appends correction allocations, serializes order summary updates and derives legacy summary columns from active allocations. More than one active payment produces null singular IDs. Provider line identity remains unverified.
+- Added core accounting schema/API: accounts, July–June fiscal year periods, balanced draft/post journals, close guards, idempotent pending events and Admin/Accountant permission guard. Delivery, purchase-receipt, physical-return receipt and settlement confirmation/correction now create pending events. Accountant-gated effective-dated posting-rule drafts/activation and event processing now exist, as does reversal-draft creation with original journal status updated only when reversal is posted. Added a permission-aware accounting review workspace for periods, accounts, posting rules, pending-event processing and journal post/reversal-draft actions. Manual journal/account/rule configuration forms and ledger reports remain incomplete; reversal drafts can be posted to mark the original journal reversed. No chart or mappings are seeded.
+- Added additive SQL: `20261207000000_separate_order_discount`, `20261207000100_multi_settlement_allocations`, and `20261207000200_accounting_foundation` (including PostingRule tables). SQL is authored but NOT applied to MySQL. No migration deploy, API runtime, concurrency, browser or provider call was run.
+- Added decimal settlement-summary and journal-balance tests.
+
+Commands run after implementation:
+
+```text
+apps/api: node scripts/offline-prisma.mjs validate → latest schema: 71 models, 35 enums
+apps/api: node scripts/offline-prisma.mjs types → offline declarations written
+apps/api: tsc -p tsconfig.json --noEmit → exit 0
+apps/api: nest build → exit 0 (after accounting posting-rule/reversal changes)
+apps/api: jest --runInBand → latest 10 suites, 39 tests passed (decimal journal, mapping/date guards, permission, event upsert, reversal posting)
+packages/shared: corepack pnpm --filter @tasnim/shared build → exit 0
+apps/web: tsc --noEmit → exit 0
+apps/web: next build → exit 0, 24 routes including `/accounting`
+```
+
+These checks do not prove that the additive migrations apply or that new transaction workflows work against MySQL.
 
 ## Honest verification summary
 
 | Check | Status | Evidence |
 | --- | --- | --- |
-| `prisma/schema.prisma` parses and produces DDL | ✅ executed | `node scripts/offline-prisma.mjs validate` → `Schema valid: 64 models, 29 enums` |
+| Current `prisma/schema.prisma` parses and produces DDL | ✅ executed | `node scripts/offline-prisma.mjs validate` → latest `Schema valid: 71 models, 35 enums`; offline only |
 | TypeScript API type-check | ✅ executed | `./node_modules/.bin/tsc -p tsconfig.json --noEmit` → exit 0 |
-| API unit tests | ✅ executed | `jest --runInBand` → 6 suites, 26 tests, all passing (money/pricing, SKU/phone rules, courier/return mapping, settlement normalisation) |
-| MySQL migration executed | ✅ executed (CI) | PR #1 CI run [47771489867](https://github.com/Aboroho/tasnim/actions/runs/47771489867): `prisma migrate deploy` on MySQL 8.4, exit 0 |
+| API unit tests | ✅ executed | `jest --runInBand` → 10 suites, 39 tests passed; includes journal precision/balance, accounting mapping/date, role denial, event upsert and reversal-post behavior |
+| Historical baseline migration executed | ✅ executed (CI, pre-policy changes) | PR #1 CI run [47771489867](https://github.com/Aboroho/tasnim/actions/runs/47771489867): initial migration `prisma migrate deploy` on MySQL 8.4, exit 0; does not include current additive migrations |
+| Current three additive migrations | ❌ not executed | SQL committed in worktree only; no MySQL service available in this run |
 | Prisma client generated for runtime | ✅ executed (CI) | `prisma generate` in CI produced the runtime client used by `nest build` and boot |
-| `nest build` / API boot | ✅ executed (CI) | `nest build` exit 0; `node apps/api/dist/main.js` booted and mapped the full route table |
+| Current `nest build` | ✅ executed locally | `./node_modules/.bin/nest build` → exit 0; API not booted |
+| Historical API boot | ✅ executed (CI, pre-policy changes) | `node apps/api/dist/main.js` booted/mapped routes in run 47771489867; does not exercise current new module/DB migration |
 | Seed executed | ✅ executed (CI) | `prisma:seed` exit 0 against MySQL 8.4 (admin, stores, catalog and demo rows) |
 | Steadfast live calls | ❌ **not executed** | No API credentials; payloads follow published provider docs and are normalised defensively |
 | Frontend type-check | ✅ executed | `apps/web`: `tsc --noEmit` → exit 0 |
-| Frontend production build | ✅ executed | `apps/web`: `next build` → 24 routes compiled and prerendered, exit 0 (redesign changes included) |
+| Frontend production build | ✅ executed | Current `apps/web`: `next build` → 24 routes compiled and prerendered, exit 0 |
 | ESLint | ⚠️ blocked | `eslint` v9 exits because the repository has no `eslint.config.*` flat configuration; lint was not reported as passing |
 | Frontend browser QA / live API integration | ❌ **not executed** | API now boots in CI, but no browser session has been run against it |
-| CI runtime pipeline | ✅ green | Run 47771489867: web build, API typecheck + 25 tests, and MySQL migrate → seed → build → boot → `scripts/smoke.mjs` + `scripts/e2e.mjs` all pass |
-| Write-path E2E (catalog → purchase → order → return → exchange → transfer) | ✅ executed (CI) | `scripts/e2e.mjs` asserts stock invariants, landed cost, partial receipt, idempotent order replay, oversell and cancel guards |
+| Historical CI runtime pipeline | ✅ green (pre-policy changes) | Run 47771489867 verified the then-current build/migration/smoke/E2E; it does not cover current new accounting APIs or additive migrations |
+| Historical write-path E2E | ✅ executed (CI, pre-policy changes) | Existing script verified baseline purchasing/order/return/exchange/transfer flow; current WAC/accounting/settlement migrations were not included |
 | Settlement payload field names | ⚠️ unverified | Provider does not publish per-parcel payout field names; normalizer accepts several spellings and stores raw snapshots |
 
 Anything marked "not executed" remains unverified; do not report it as working.
@@ -41,7 +75,7 @@ Commands actually executed for this refinement:
 ```bash
 corepack pnpm install --frozen-lockfile                       # exit 0
 corepack pnpm --filter @tasnim/shared build                    # exit 0
-cd apps/api && node scripts/offline-prisma.mjs validate        # 64 models, 29 enums; exit 0
+cd apps/api && node scripts/offline-prisma.mjs validate        # latest 71 models, 35 enums; exit 0
 cd apps/api && node scripts/offline-prisma.mjs types           # exit 0
 cd apps/api && ./node_modules/.bin/tsc -p tsconfig.json --noEmit # exit 0
 cd apps/api && ./node_modules/.bin/jest --runInBand            # 26/26 passing
@@ -58,15 +92,11 @@ eslint (web and API)                                           # blocked — no 
 - Offline Prisma tooling (`apps/api/scripts/offline-prisma.mjs`) for schema validation, client types and DDL without the
   Prisma engine binaries.
 
-## Phase 2 — Database ✅ (migrated in CI)
+## Phase 2 — Database baseline ✅ (initial migration only; current additive migrations pending)
 
-- `apps/api/prisma/schema.prisma`: 64 models / 29 enums covering identity, stores, catalog, inventory & cost ledger,
-  transfers, purchasing (partial receiving, landed-cost allocations), customers, orders (item-level delivery outcomes),
-  returns/inspections, exchanges, courier bookings/tracking, **settlements with dedicated columns on `Order` and immutable
-  snapshots**, audit log, settings, attachments, sequences and idempotency.
+- Baseline `apps/api/prisma/schema.prisma` had 64 models / 29 enums; the current branch has 71 models / 35 enums including approved policy and accounting changes. Baseline domains included identity/stores, catalog, inventory/cost ledger, transfers, purchasing, customers/orders, returns/inspections, exchanges, couriers/settlements, audit, settings, attachments, sequences and idempotency.
 - Initial migration SQL generated into `prisma/migrations/20261206000000_init/`.
-- Invariants encoded: non-negative stock guarded in SQL updates, append-only movements, archive-only deletion, no silent
-  SKU rewrites, one active settlement allocation per order (`lineId` unique, `isActive`, supersede timestamps).
+- Baseline invariants included non-negative stock guards, append-only movements, archive-only deletion and stable SKUs. Current policy supersedes the old one-active-allocation-per-order rule; this branch removes the `lineId` unique index to retain immutable correction allocations and supports multiple payments per order (migration not applied).
 
 ## Phase 3 — API ✅ (unit- and HTTP-verified in CI)
 

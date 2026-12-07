@@ -15,6 +15,7 @@ import {
   Package,
   Receipt,
   Settings,
+  Scale,
   ShoppingBag,
   ShoppingCart,
   Factory,
@@ -65,6 +66,7 @@ const NAV: NavGroup[] = [
     { href: '/reports', label: 'Reports', icon: BarChart3, permissions: ['report.view'] },
   ] },
   { title: 'Administration', items: [
+    { href: '/accounting', label: 'Accounting', icon: Scale, permissions: ['accounting.view'] },
     { href: '/settings', label: 'System settings & users', icon: Settings, permissions: ['settings.view', 'user.view'] },
     { href: '/roles', label: 'Roles and access', icon: CreditCard, permissions: ['role.manage'] },
     { href: '/audit', label: 'System history', icon: Wallet, permissions: ['audit.view'] },

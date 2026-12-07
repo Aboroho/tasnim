@@ -57,7 +57,7 @@ interface SettlementLine {
   matchStatus: string;
   matchReason: string | null;
   order: { id: string; orderNumber: string; customerName: string; status: string; totalAmount: string } | null;
-  allocation: { id: string; isActive: boolean; confirmedAt: string | null; supersededAt: string | null } | null;
+  allocations: Array<{ id: string; isActive: boolean; confirmedAt: string | null; supersededAt: string | null }>;
 }
 
 interface SettlementDetail extends SettlementRow {

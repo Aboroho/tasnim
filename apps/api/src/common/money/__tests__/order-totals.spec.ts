@@ -14,6 +14,7 @@ describe('computeOrderTotals', () => {
     expect(totals.lines[0].lineTotal).toBe('3680');
     expect(totals.lines[1].lineTotal).toBe('750.5');
     expect(totals.subtotal).toBe('4430.5');
+    expect(totals.orderDiscount).toBe('50');
     expect(totals.discountTotal).toBe('150');
     expect(totals.totalAmount).toBe('4480.5');
   });

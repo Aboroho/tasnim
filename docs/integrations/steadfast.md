@@ -72,7 +72,7 @@ A courier "return received" status is informational until goods are physically r
 
 1. Match by consignment/tracking via `CourierBooking`, then by invoice against `Order.orderNumber` / booking invoice.
 2. Confirmation requires all lines matched unless `allowUnmatched` is explicitly set.
-3. One active allocation per order; a second settlement touching the same order is rejected.
+3. **Superseded behavior:** current implementation allows only one active allocation per order. Owner-approved policy requires multiple Payment IDs/allocations per order; redesign allocations and derived order summary without deleting history before calling compliant.
 4. Confirmation writes the dedicated `Order` columns (`courierPaymentId`, `courierCollectedAmount`, `courierTotalCharge`,
    `courierReturnCharge`, `courierOtherDeductions`, `courierNetPayable`, `courierSettlementDate`,
    `courierSettlementStatus`, `courierSettlementUpdatedAt`, `courierSettlementBatchId`).

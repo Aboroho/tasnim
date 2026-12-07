@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { AccountingService } from '../accounting/accounting.service';
 import { Errors } from '../../common/errors/business.exception';
 import { AuditService } from '../../common/services/audit.service';
 import { SequenceService } from '../../common/services/sequence.service';
@@ -60,6 +62,7 @@ export class ReturnsService {
     private readonly storeContext: StoreContextService,
     private readonly audit: AuditService,
     private readonly sequence: SequenceService,
+    private readonly accounting: AccountingService,
   ) {}
 
   async list(query: ReturnQueryDto, auth: AuthContext) {
@@ -193,7 +196,7 @@ export class ReturnsService {
     const storeId = this.storeContext.requireActiveStore(auth);
     const record = await this.prisma.return.findUnique({
       where: { id },
-      include: { items: true },
+      include: { items: { include: { orderItem: true } } },
     });
     if (!record) throw Errors.notFound('Return');
     if (record.storeId !== storeId) throw Errors.storeForbidden();
@@ -201,6 +204,10 @@ export class ReturnsService {
       throw Errors.conflict('This return cannot be received in its current state', 'INVALID_RETURN_STATE');
     }
 
+    const receiptAt = dto.receivedAt ? new Date(dto.receivedAt) : new Date();
+    const accountingItems: Array<{
+      returnItemId: string; orderItemId: string; variantId: string; quantity: number; receivedQty: number; unitCostSnapshot: string | null;
+    }> = [];
     await this.prisma.$transaction(async (tx) => {
       for (const input of dto.items) {
         const item = record.items.find((entry) => entry.id === input.returnItemId);
@@ -217,9 +224,19 @@ export class ReturnsService {
           createdById: auth.userId,
         };
         if (record.source === 'COURIER') {
+          // Undelivered courier returns remained in business-owned WAC throughout custody.
           await this.ledger.returnReceived(tx, storeId, item.variantId, input.receivedQty, ref);
         } else {
           await this.ledger.customerReturnReceived(tx, storeId, item.variantId, input.receivedQty, ref);
+          // A delivered customer return re-enters owned WAC at physical receipt,
+          // even while quarantined or later classified as damaged.
+          await this.variantCost.returnReceived(tx, {
+            variantId: item.variantId,
+            quantity: input.receivedQty,
+            originalUnitCost: item.orderItem.unitCostSnapshot,
+            referenceType: 'Return',
+            referenceId: id,
+          });
         }
         await tx.returnItem.update({
           where: { id: item.id },
@@ -238,6 +255,34 @@ export class ReturnsService {
           }
         }
         item.receivedQty += input.receivedQty;
+        accountingItems.push({
+          returnItemId: item.id,
+          orderItemId: item.orderItemId,
+          variantId: item.variantId,
+          quantity: input.receivedQty,
+          receivedQty: item.receivedQty,
+          unitCostSnapshot: item.orderItem.unitCostSnapshot?.toString() ?? null,
+        });
+      }
+      if (accountingItems.length > 0) {
+        const stableLines = [...accountingItems].sort((a, b) => a.returnItemId.localeCompare(b.returnItemId));
+        const keyDigest = createHash('sha256').update(JSON.stringify(stableLines)).digest('hex');
+        await this.accounting.recordEvent(tx, {
+          eventKey: `return-receipt:${id}:${keyDigest}`,
+          eventType: 'RETURN_PHYSICALLY_RECEIVED',
+          sourceType: 'Return',
+          sourceId: id,
+          payload: {
+            returnId: id,
+            returnReference: record.reference,
+            orderId: record.orderId,
+            storeId,
+            source: record.source,
+            receivedAt: receiptAt.toISOString(),
+            lines: stableLines,
+            note: 'Financial treatment remains pending accountant-approved mapping.',
+          } as unknown as Prisma.InputJsonValue,
+        });
       }
       const items = await tx.returnItem.findMany({ where: { returnId: id } });
       const anyReceived = items.some((item) => item.receivedQty > 0);
@@ -245,7 +290,7 @@ export class ReturnsService {
         where: { id },
         data: {
           status: anyReceived ? 'RECEIVED' : record.status,
-          receivedAt: anyReceived ? (dto.receivedAt ? new Date(dto.receivedAt) : new Date()) : record.receivedAt,
+          receivedAt: anyReceived ? receiptAt : record.receivedAt,
           receivedById: auth.userId,
           ...(dto.notes === undefined ? {} : { notes: dto.notes }),
         },
@@ -298,13 +343,6 @@ export class ReturnsService {
         };
         if (accepted > 0) {
           await this.ledger.returnAccepted(tx, storeId, item.variantId, accepted, ref);
-          await this.variantCost.returnAccepted(tx, {
-            variantId: item.variantId,
-            quantity: accepted,
-            originalUnitCost: item.orderItem.unitCostSnapshot,
-            referenceType: 'Return',
-            referenceId: id,
-          });
         }
         if (rejected + damaged > 0) {
           await this.ledger.returnRejected(tx, storeId, item.variantId, rejected + damaged, ref);

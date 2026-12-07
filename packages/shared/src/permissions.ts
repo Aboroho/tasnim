@@ -21,6 +21,7 @@ export const PERMISSION_GROUPS = [
   'store',
   'settings',
   'audit',
+  'accounting',
 ] as const;
 export type PermissionGroup = (typeof PERMISSION_GROUPS)[number];
 
@@ -75,6 +76,11 @@ export const PERMISSIONS: PermissionDefinition[] = [
   { key: 'settings.view', group: 'settings', label: 'View settings', description: 'View channels and system settings.' },
   { key: 'settings.manage', group: 'settings', label: 'Manage settings', description: 'Edit channels and system settings.' },
   { key: 'audit.view', group: 'audit', label: 'View audit history', description: 'Read the immutable audit trail.' },
+  { key: 'accounting.view', group: 'accounting', label: 'View accounting', description: 'View chart of accounts, periods, journals and pending accounting events.' },
+  { key: 'accounting.configure', group: 'accounting', label: 'Configure accounting', description: 'Manage chart of accounts and accountant-approved posting mappings.' },
+  { key: 'accounting.journal.create', group: 'accounting', label: 'Create manual journals', description: 'Create balanced draft manual journals.' },
+  { key: 'accounting.journal.post', group: 'accounting', label: 'Post manual journals', description: 'Post balanced journals into an open period.' },
+  { key: 'accounting.period.close', group: 'accounting', label: 'Close accounting periods', description: 'Close accounting periods after review.' },
 ];
 
 export const PERMISSION_KEYS = PERMISSIONS.map((p) => p.key);
@@ -142,6 +148,15 @@ export const DEFAULT_ROLES: Array<{
       'courier.view', 'courier.book', 'courier.track',
       'settlement.view', 'settlement.fetch', 'settlement.confirm',
       'report.view', 'store.switch',
+    ],
+  },
+  {
+    key: 'ACCOUNTANT',
+    name: 'Accountant',
+    description: 'Accounting access and authorized journal/period duties; no operational module permissions by default.',
+    permissions: [
+      'accounting.view', 'accounting.configure', 'accounting.journal.create',
+      'accounting.journal.post', 'accounting.period.close', 'report.view', 'report.export',
     ],
   },
   {

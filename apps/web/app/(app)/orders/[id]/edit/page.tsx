@@ -35,6 +35,7 @@ interface OrderDetail {
   notes: string | null;
   channelId: string;
   discountTotal: string;
+  orderDiscount: string | null;
   shippingCharge: string;
   packagingCharge: string;
   subtotal: string;
@@ -81,14 +82,12 @@ export default function EditOrderPage(): JSX.Element {
   React.useEffect(() => {
     const order = orderQuery.data;
     if (!order || initialised) return;
-    const lineDiscountTotal = order.items.reduce((sum, item) => sum + Number(item.lineDiscount), 0);
-    const orderLevelDiscount = Math.max(0, Number(order.discountTotal) - lineDiscountTotal);
     setForm({
       customerName: order.customerName,
       customerPhone: order.customerPhone,
       customerAddress: order.customerAddress,
       channelId: order.channelId,
-      orderDiscount: orderLevelDiscount ? orderLevelDiscount.toFixed(2) : '0',
+      orderDiscount: order.orderDiscount ?? '',
       shippingCharge: order.shippingCharge,
       packagingCharge: order.packagingCharge,
       notes: order.notes ?? '',
@@ -113,7 +112,7 @@ export default function EditOrderPage(): JSX.Element {
         customerPhone: form.customerPhone.trim(),
         customerAddress: form.customerAddress.trim(),
         channelId: form.channelId,
-        orderDiscount: form.orderDiscount,
+        orderDiscount: form.orderDiscount || undefined,
         shippingCharge: form.shippingCharge,
         packagingCharge: form.packagingCharge,
         notes: form.notes.trim() || undefined,
@@ -262,8 +261,13 @@ export default function EditOrderPage(): JSX.Element {
           <Card>
             <CardHeader><CardTitle>Charges</CardTitle></CardHeader>
             <CardContent className="space-y-3">
-              <Field label="Order discount">
-                <Input inputMode="decimal" value={form.orderDiscount} onChange={(event) => setForm({ ...form, orderDiscount: event.target.value })} />
+              {order.orderDiscount === null ? (
+                <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 sm:col-span-2">
+                  This legacy order has an aggregate discount whose order-level split is unknown. Confirm the order discount from source records before repricing; the historical line discounts will not be changed automatically.
+                </p>
+              ) : null}
+              <Field label={order.orderDiscount === null ? 'Reviewed order discount (required)' : 'Order discount'}>
+                <Input inputMode="decimal" required={order.orderDiscount === null} value={form.orderDiscount} onChange={(event) => setForm({ ...form, orderDiscount: event.target.value })} />
               </Field>
               <Field label="Shipping charge">
                 <Input inputMode="decimal" value={form.shippingCharge} onChange={(event) => setForm({ ...form, shippingCharge: event.target.value })} />

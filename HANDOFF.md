@@ -1,5 +1,21 @@
 # Handoff
 
+## Current task — policy reconciliation and implementation continuation (2026-12-07)
+
+The documentation reconciliation phase is complete; see `docs/business/business-rules.md`, `docs/decisions/OPEN-DECISIONS.md`, `docs/decisions/BUSINESS-POLICY-REVIEW.md`, `docs/accounting/accounting-requirements.md`, `docs/implementation-plan-operational.md` and `prompts/README.md`.
+
+Implementation now covers separate nullable `Order.orderDiscount` for new orders (legacy rows remain NULL; repricing requires a source-verified amount); WAC reduction at confirmed delivery and customer-return WAC addition at physical receipt; multiple Payment IDs per order with append-only allocations and derived summaries; and the accounting API/schema (accounts, July–June fiscal periods, balanced manual journal draft/post, close guard, pending-event capture, accountant-gated effective-dated posting-rule drafts/activation and processing, and linked reversal drafts). Pending accounting events are wired to order deliveries, purchase receipts, physical return receipts and settlement confirmation/correction. Three additive migrations are present but NOT applied to MySQL. Offline schema validation, API typecheck, unit tests and API build pass; no DB/runtime/concurrency verification.
+
+Still unimplemented: accounting configuration forms and ledger reports (the new review workspace is partial); catalog metadata/variant gaps; high-risk maker-checker; supplier invoice/AP/payment allocation workflows; granular customer address/duplicate-phone UX; bulk order entry; provider line identity verification; full dashboard integration. OPEN-010..014, unknown remainder of OPEN-006, tax/charge/account mappings and Steadfast contract stay open. Historical WAC rows need an auditable reconciliation before rollout; delivery return-cost linkage is not exact because the current cost snapshot is captured at order creation.
+
+The original BRD and referenced master project prompt are absent from tracked files; neither was recreated or changed, and no original checksum is asserted.
+
+### Next sequence
+
+1. `prompts/00-accounting-foundation.md`: schema, gated rules/event processor, reversal draft/post, helper/service tests and SQL are implemented. Remaining in this prompt: UI/report surfaces and MySQL/runtime/concurrency acceptance. Keep every mapping gated. Then execute prompts 01–06 for catalog, inventory approvals/custody, purchasing/AP, customer/orders, settlements and dashboard/report integration.
+2. Add DB-backed migration/concurrency tests, then browser/role verification. Provider identity/live Steadfast and Hostinger checks remain externally gated.
+3. Reconcile historical aggregate discounts, WAC ledger and legacy settlement caches from source evidence; do not infer or rewrite legacy rows.
+
 ## Where the project stands
 
 - **Redesign refinement (2026-12-07):** navigation is grouped by work area; product and inventory pages now use expandable
@@ -21,10 +37,10 @@
 corepack pnpm install --frozen-lockfile              # exit 0
 corepack pnpm --filter @tasnim/shared build           # exit 0
 cd apps/api
-node scripts/offline-prisma.mjs validate             # 64 models, 29 enums
+node scripts/offline-prisma.mjs validate             # latest: 71 models, 35 enums
 node scripts/offline-prisma.mjs types                # offline Prisma declarations
 ./node_modules/.bin/tsc -p tsconfig.json --noEmit     # exit 0 after offline types
-./node_modules/.bin/jest --runInBand                  # 26/26 passing
+./node_modules/.bin/jest --runInBand                  # latest: 10 suites / 39 tests
 
 cd ../../apps/web
 ./node_modules/.bin/tsc --noEmit                      # exit 0

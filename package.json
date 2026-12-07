@@ -21,7 +21,8 @@
     "db:deploy": "pnpm --filter @tasnim/api prisma:deploy",
     "db:seed": "pnpm --filter @tasnim/api prisma:seed",
     "format": "prettier --write \"apps/**/*.{ts,tsx,css,md}\" \"packages/**/*.{ts,md}\" \"docs/**/*.md\" \"*.md\"",
-    "smoke": "node apps/api/scripts/smoke.mjs"
+    "smoke": "node apps/api/scripts/smoke.mjs",
+    "test:e2e": "node apps/api/scripts/e2e.mjs"
   },
   "devDependencies": {
     "prettier": "^3.4.2"

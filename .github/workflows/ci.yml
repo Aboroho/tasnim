@@ -128,6 +128,16 @@ jobs:
             sleep 2
           done
           node apps/api/scripts/smoke.mjs 2>&1 | tee /tmp/smoke.log; exit ${PIPESTATUS[0]}
+      - name: End-to-end business flow
+        id: e2e
+        run: node apps/api/scripts/e2e.mjs 2>&1 | tee /tmp/e2e.log; exit ${PIPESTATUS[0]}
+      - name: Surface e2e failures as annotations
+        if: failure()
+        run: |
+          [ -f /tmp/e2e.log ] || exit 0
+          grep -E "FAIL|aborted|E2E complete" /tmp/e2e.log | head -60 | while IFS= read -r line; do
+            echo "::error title=e2e::$line"
+          done
       - name: Surface smoke failures as annotations
         if: failure()
         run: |

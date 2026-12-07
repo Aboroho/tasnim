@@ -30,6 +30,13 @@ import {
 export class InventoryController {
   constructor(private readonly inventoryService: InventoryService) {}
 
+  @Get('products')
+  @RequirePermissions('inventory.view')
+  @ApiOperation({ summary: 'Parent-product inventory with complete variant totals, paginated by product' })
+  products(@Query() query: InventoryQueryDto, @CurrentAuth() auth: AuthContext) {
+    return this.inventoryService.productsOverview(query, auth);
+  }
+
   @Get()
   @RequirePermissions('inventory.view')
   @ApiOperation({ summary: 'Stock overview for the active store' })

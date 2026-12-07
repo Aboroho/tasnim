@@ -5,6 +5,17 @@ pre-1.0 and phases are the release boundaries.
 
 ## [Unreleased]
 
+### Changed — Application workflow redesign (2026-12-07)
+
+- Added the implementation assessment and plan at `docs/implementation-plan-redesign.md`; confirmed the existing schema and approved stock/money rules can be retained without a destructive migration.
+- Reorganized permission-filtered navigation into Overview, Orders, Catalog, Purchasing, People, Payments, Insight and Administration. Returns, exchanges and courier are no longer top-level destinations; their existing screens remain available from operational flows and direct routes.
+- Rebuilt the product list as a responsive base-product parent table with lazy-loaded, expandable variant rows and variant-level status, SKU, attributes, inherited/overridden price, store availability and edit actions.
+- Added `GET /inventory/products`, a store-scoped parent-first inventory projection. It sums variant balances before product pagination and returns per-variant balances beneath the parent; existing ledger-based variant adjustments and history remain intact.
+- Inventory now displays parent totals with an expandable child table on desktop and variant cards on mobile. Labels distinguish aggregated parent totals and retain variant-level actions.
+- Added an idempotent `POST /settlements/sync?page=N` provider sync path. It reads the documented payments list, validates IDs, fetches detail snapshots using the existing provider contract, and returns created/unchanged/updated/failed counts. Payment allocation remains review-and-confirm; unmatched lines are not automatically applied.
+- Renamed the settlements workspace to Payments and added distinct “Sync payments” and “Add payment ID” actions. Added parent/variant reveal motion with reduced-motion support and mobile/table alignment refinements.
+- No database schema, historical records, inventory costing, provider endpoint contract, or irreversible stock rules changed.
+
 ### Added — Phase 4 (frontend)
 
 - Next.js 15 App Router application in `apps/web`: permission-aware responsive shell, login with store switching,

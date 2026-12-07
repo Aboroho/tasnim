@@ -3,8 +3,9 @@
 Engine: **MySQL 8**, dialect `mysql`, Prisma 6.19.3. Source of truth: `apps/api/prisma/schema.prisma` (64 models,
 29 enums). Initial DDL: `apps/api/prisma/migrations/20261206000000_init/migration.sql`.
 
-> The schema has been parsed and DDL generated offline, but **no migration has been applied to a real MySQL server yet**.
-> Verify collation, FK behaviour and raw SQL on the target database in Phase 4.
+> The schema has been parsed and the initial migration was applied to MySQL 8.4 in CI (run 47771489867). This sandbox does
+> not include MySQL; the new parent-first inventory projection still requires an isolated-database runtime check. Verify
+> collation, FK behaviour and raw SQL on the deployment target before production.
 
 ## Conventions
 

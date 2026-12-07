@@ -34,6 +34,13 @@ export class SettlementsController {
     return this.settlementsService.list(query, auth);
   }
 
+  @Post('sync')
+  @RequirePermissions('settlement.fetch')
+  @ApiOperation({ summary: 'Synchronize payment IDs from the verified provider payments list and fetch detailed snapshots idempotently' })
+  syncPayments(@Query() query: PaymentPageQuery, @CurrentAuth() auth: AuthContext) {
+    return this.settlementsService.syncPayments(query.page, auth);
+  }
+
   @Get('payments')
   @RequirePermissions('settlement.fetch')
   @ApiOperation({ summary: 'List provider payment batches (read-only, 10 per page upstream)' })

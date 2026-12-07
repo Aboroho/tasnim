@@ -1,6 +1,6 @@
 # Implementation Status
 
-_Last updated: 2026-12-06 (Phase 4 — API and web implemented; build, read-only smoke and write-path E2E green in CI; browser QA and live Steadfast calls still pending)_
+_Last updated: 2026-12-07 (workflow redesign refinement; core build and unit checks run locally; new API endpoints await MySQL/provider runtime verification)_
 
 ## Honest verification summary
 
@@ -8,20 +8,47 @@ _Last updated: 2026-12-06 (Phase 4 — API and web implemented; build, read-only
 | --- | --- | --- |
 | `prisma/schema.prisma` parses and produces DDL | ✅ executed | `node scripts/offline-prisma.mjs validate` → `Schema valid: 64 models, 29 enums` |
 | TypeScript API type-check | ✅ executed | `./node_modules/.bin/tsc -p tsconfig.json --noEmit` → exit 0 |
-| API unit tests | ✅ executed | `jest --runInBand` → 5 suites, 25 tests, all passing (money/pricing, SKU/phone rules, courier/return mapping, settlement normalisation) |
+| API unit tests | ✅ executed | `jest --runInBand` → 6 suites, 26 tests, all passing (money/pricing, SKU/phone rules, courier/return mapping, settlement normalisation) |
 | MySQL migration executed | ✅ executed (CI) | PR #1 CI run [47771489867](https://github.com/Aboroho/tasnim/actions/runs/47771489867): `prisma migrate deploy` on MySQL 8.4, exit 0 |
 | Prisma client generated for runtime | ✅ executed (CI) | `prisma generate` in CI produced the runtime client used by `nest build` and boot |
 | `nest build` / API boot | ✅ executed (CI) | `nest build` exit 0; `node apps/api/dist/main.js` booted and mapped the full route table |
 | Seed executed | ✅ executed (CI) | `prisma:seed` exit 0 against MySQL 8.4 (admin, stores, catalog and demo rows) |
 | Steadfast live calls | ❌ **not executed** | No API credentials; payloads follow published provider docs and are normalised defensively |
 | Frontend type-check | ✅ executed | `apps/web`: `tsc --noEmit` → exit 0 |
-| Frontend production build | ✅ executed | `apps/web`: `next build` → 24 routes compiled and prerendered, exit 0 |
+| Frontend production build | ✅ executed | `apps/web`: `next build` → 24 routes compiled and prerendered, exit 0 (redesign changes included) |
+| ESLint | ⚠️ blocked | `eslint` v9 exits because the repository has no `eslint.config.*` flat configuration; lint was not reported as passing |
 | Frontend browser QA / live API integration | ❌ **not executed** | API now boots in CI, but no browser session has been run against it |
 | CI runtime pipeline | ✅ green | Run 47771489867: web build, API typecheck + 25 tests, and MySQL migrate → seed → build → boot → `scripts/smoke.mjs` + `scripts/e2e.mjs` all pass |
 | Write-path E2E (catalog → purchase → order → return → exchange → transfer) | ✅ executed (CI) | `scripts/e2e.mjs` asserts stock invariants, landed cost, partial receipt, idempotent order replay, oversell and cancel guards |
 | Settlement payload field names | ⚠️ unverified | Provider does not publish per-parcel payout field names; normalizer accepts several spellings and stores raw snapshots |
 
 Anything marked "not executed" remains unverified; do not report it as working.
+
+## 2026-12-07 redesign refinement
+
+- Read the continuity docs, Prisma schema, API routes/services, frontend routes/components, existing permission model and Steadfast contract before changing implementation. Full analysis and staged plan: `docs/implementation-plan-redesign.md`.
+- Replaced flat navigation with grouped, permission-aware work areas. Returns, exchanges and courier no longer occupy top-level nav; existing detail/workflow routes and functionality were retained.
+- Products now show base products in a parent table/card and load variants into an inline expandable child panel. Category/brand/status/search remain available; child rows show SKU, attributes, effective price, inheritance/override hint, availability and status.
+- Added store-scoped `GET /inventory/products`: aggregates the existing per-store variant balances before paginating by base product, and returns child variant balances. Inactive variants are included so any remaining operational stock is not hidden. No stock-write path was changed; adjustment actions still target the individual variant ledger.
+- Inventory UI now renders aggregated parent totals and expandable variant details, adapting to cards on narrow screens. Movement history, transfers and variant adjustment remain in the inventory area.
+- Payments workspace now distinguishes provider-page synchronization from manual Payment ID detail fetch. `POST /settlements/sync?page=N` fetches recognized payment IDs from the documented list response, retrieves each detail snapshot through the existing provider API service, reports per-row result counts, and does not confirm allocations automatically.
+- Added focused table alignment, reveal motion, loading feedback, accessible disclosures and reduced-motion handling. No Prisma schema/data migration was made.
+- Newly added API behavior is typechecked but not exercised against MySQL or live Steadfast. Existing CI evidence predates these endpoint changes.
+- A dedicated bulk-order-entry screen remains unfinished: the backend bulk endpoint exists, but no staff-facing bulk order form was added in this refinement. The dead-end nav link was intentionally not exposed.
+
+Commands actually executed for this refinement:
+
+```bash
+corepack pnpm install --frozen-lockfile                       # exit 0
+corepack pnpm --filter @tasnim/shared build                    # exit 0
+cd apps/api && node scripts/offline-prisma.mjs validate        # 64 models, 29 enums; exit 0
+cd apps/api && node scripts/offline-prisma.mjs types           # exit 0
+cd apps/api && ./node_modules/.bin/tsc -p tsconfig.json --noEmit # exit 0
+cd apps/api && ./node_modules/.bin/jest --runInBand            # 26/26 passing
+cd apps/web && ./node_modules/.bin/tsc --noEmit                # exit 0
+cd apps/web && ./node_modules/.bin/next build                  # exit 0 — 24 routes
+eslint (web and API)                                           # blocked — no ESLint 9 flat config
+```
 
 ## Phase 1 — Workspace & tooling ✅
 

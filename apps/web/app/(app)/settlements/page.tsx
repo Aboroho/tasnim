@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, DownloadCloud, Search } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronRight, DownloadCloud, RefreshCw, Search } from 'lucide-react';
 import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { useToast } from '@/app/providers';
@@ -77,12 +77,26 @@ export default function SettlementsPage() {
   const [fetchOpen, setFetchOpen] = React.useState(false);
   const [paymentId, setPaymentId] = React.useState('');
   const [providerCode, setProviderCode] = React.useState('steadfast');
+  const [syncPage, setSyncPage] = React.useState(1);
   const [detailId, setDetailId] = React.useState<string | null>(null);
+  const [expandedPaymentId, setExpandedPaymentId] = React.useState<string | null>(null);
   const [allowUnmatched, setAllowUnmatched] = React.useState(false);
   const [ignoreReason, setIgnoreReason] = React.useState('');
   const [ignoringLine, setIgnoringLine] = React.useState<SettlementLine | null>(null);
   const [correctingLine, setCorrectingLine] = React.useState<SettlementLine | null>(null);
   const [correctionForm, setCorrectionForm] = React.useState({ reason: '', collectedAmount: '', deliveryCharge: '', returnCharge: '', otherDeduction: '' });
+
+  React.useEffect(() => {
+    const openFromHash = () => {
+      if (window.location.hash === '#add-payment') {
+        setFetchOpen(true);
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      }
+    };
+    openFromHash();
+    window.addEventListener('hashchange', openFromHash);
+    return () => window.removeEventListener('hashchange', openFromHash);
+  }, []);
 
   const listQuery = useQuery({
     queryKey: ['settlements', page, search, status],
@@ -93,6 +107,11 @@ export default function SettlementsPage() {
     queryFn: () => api.get<SettlementDetail>(`/settlements/${detailId}`),
     enabled: Boolean(detailId),
   });
+  const expandedPaymentQuery = useQuery({
+    queryKey: ['settlement-expanded', expandedPaymentId],
+    queryFn: () => api.get<SettlementDetail>(`/settlements/${expandedPaymentId}`),
+    enabled: Boolean(expandedPaymentId),
+  });
 
   const invalidate = React.useCallback(async () => {
     await Promise.all([
@@ -102,6 +121,15 @@ export default function SettlementsPage() {
       queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
     ]);
   }, [queryClient]);
+
+  const syncMutation = useMutation({
+    mutationFn: () => api.post<{ received: number; created: number; alreadyExisting: number; updated: number; failed: number; page: number }>(`/settlements/sync?page=${syncPage}`, {}),
+    onSuccess: async (result) => {
+      push(`Page ${result.page} synced · ${result.created} new, ${result.updated} updated, ${result.alreadyExisting} unchanged, ${result.failed} failed`, result.failed ? 'error' : 'success');
+      await invalidate();
+    },
+    onError: (caught) => setError(errorMessage(caught)),
+  });
 
   const fetchMutation = useMutation({
     mutationFn: () =>
@@ -165,15 +193,13 @@ export default function SettlementsPage() {
   return (
     <div>
       <PageHeader
-        title="Settlements"
-        subtitle="Courier payment batches — operational reconciliation, not statutory accounting"
-        actions={
-          can('settlement.fetch') ? (
-            <Button size="sm" onClick={() => setFetchOpen(true)}>
-              <DownloadCloud className="h-4 w-4" /> Fetch payment
-            </Button>
-          ) : null
-        }
+        title="Payments"
+        subtitle="Courier payment batches · review order matches before confirming allocations"
+        actions={can('settlement.fetch') ? <div className="flex flex-wrap items-center gap-2">
+          <Input aria-label="Provider payment page number" title="Provider payment page number" type="number" min={1} max={100} value={syncPage} onChange={(event) => setSyncPage(Math.max(1, Math.min(100, Number(event.target.value) || 1)))} className="h-9 w-20" />
+          <Button size="sm" variant="outline" loading={syncMutation.isPending} onClick={() => syncMutation.mutate()}><RefreshCw className="h-4 w-4" /> Sync page</Button>
+          <Button size="sm" onClick={() => setFetchOpen(true)}><DownloadCloud className="h-4 w-4" /> Add payment ID</Button>
+        </div> : null}
       />
 
       <div className="mb-3 flex flex-col gap-2 sm:flex-row">
@@ -204,37 +230,31 @@ export default function SettlementsPage() {
           <div className="overflow-x-auto">
             <table className="data-table">
               <thead>
-                <tr>
-                  <th>Reference</th>
-                  <th>Payment ID</th>
-                  <th>Provider</th>
-                  <th className="text-right">Collected</th>
-                  <th className="text-right">Net payable</th>
-                  <th>Match</th>
-                  <th>Status</th>
-                </tr>
+                <tr><th className="w-10"><span className="sr-only">Expand</span></th><th>Payment</th><th>Provider</th><th className="text-right">Collected</th><th className="text-right">Net payable</th><th>Order matches</th><th>Status</th><th className="text-right">Actions</th></tr>
               </thead>
               <tbody>
-                {rows.map((row) => (
-                  <tr key={row.id} className="cursor-pointer" onClick={() => setDetailId(row.id)}>
-                    <td>
-                      <p className="font-mono text-xs">{row.reference}</p>
-                      <p className="text-[11px] text-muted-foreground">{row.settlementDate ? formatDate(row.settlementDate) : 'No settlement date'}</p>
-                    </td>
-                    <td className="font-mono text-xs">{row.paymentId}</td>
-                    <td className="text-xs">{row.provider.name}</td>
-                    <td className="num text-right">{formatMoney(row.collectedTotal)}</td>
-                    <td className="num text-right font-medium">{formatMoney(row.netPayableTotal)}</td>
-                    <td>
-                      <div className="flex flex-wrap gap-1 text-[10px]">
-                        <Badge variant="success">{row.matchedLineCount} matched</Badge>
-                        {row.unmatchedLineCount ? <Badge variant="warning">{row.unmatchedLineCount} unmatched</Badge> : null}
-                        {row.conflictLineCount ? <Badge variant="destructive">{row.conflictLineCount} conflict</Badge> : null}
-                      </div>
-                    </td>
-                    <td><StatusBadge status={row.status} /></td>
-                  </tr>
-                ))}
+                {rows.map((row) => {
+                  const expanded = expandedPaymentId === row.id;
+                  const expandedDetail = expandedPaymentQuery.data?.id === row.id ? expandedPaymentQuery.data : undefined;
+                  return <React.Fragment key={row.id}>
+                    <tr>
+                      <td><button type="button" aria-label={`${expanded ? 'Collapse' : 'Expand'} payment ${row.paymentId}`} aria-expanded={expanded} onClick={() => setExpandedPaymentId(expanded ? null : row.id)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent">{expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</button></td>
+                      <td><p className="font-mono text-xs">{row.paymentId}</p><p className="text-[11px] text-muted-foreground">{row.reference} · {row.settlementDate ? formatDate(row.settlementDate) : 'No date'}</p></td>
+                      <td className="text-xs">{row.provider.name}</td>
+                      <td className="num text-right">{formatMoney(row.collectedTotal)}</td>
+                      <td className="num text-right font-medium">{formatMoney(row.netPayableTotal)}</td>
+                      <td><div className="flex flex-wrap gap-1 text-[10px]"><Badge variant="success">{row.matchedLineCount} matched</Badge>{row.unmatchedLineCount ? <Badge variant="warning">{row.unmatchedLineCount} unmatched</Badge> : null}{row.conflictLineCount ? <Badge variant="destructive">{row.conflictLineCount} conflict</Badge> : null}</div></td>
+                      <td><StatusBadge status={row.status} /></td>
+                      <td className="text-right"><Button size="sm" variant="ghost" onClick={() => setDetailId(row.id)}>Review</Button></td>
+                    </tr>
+                    {expanded ? <tr><td colSpan={8} className="!p-0"><div className="variant-panel border-y bg-secondary/35 px-4 py-3">
+                      {expandedPaymentQuery.isLoading ? <div className="flex items-center gap-2 py-3 text-xs text-muted-foreground"><span className="loading-dot" /> Loading associated orders…</div> : expandedPaymentQuery.isError ? <p className="py-2 text-sm text-destructive">Could not load associated orders.</p> : expandedDetail?.lines.length ? <>
+                        <div className="mb-2 flex items-center justify-between"><p className="text-xs font-semibold">Payment order records ({expandedDetail.lines.length})</p><Button size="sm" variant="outline" onClick={() => setDetailId(row.id)}>Open full reconciliation</Button></div>
+                        <div className="overflow-x-auto rounded-xl border bg-card"><table className="data-table child-table"><thead><tr><th>Order / provider reference</th><th>Customer</th><th>Match result</th><th className="text-right">Collected</th><th className="text-right">Net payable</th></tr></thead><tbody>{expandedDetail.lines.map((line) => <tr key={line.id}><td><p className="font-mono text-xs">{line.order?.orderNumber ?? line.invoice ?? line.trackingCode ?? 'Unmatched provider line'}</p><p className="text-[10px] text-muted-foreground">{line.consignmentId ?? line.trackingCode ?? 'No tracking reference'}</p></td><td>{line.order?.customerName ?? 'No matched customer'}</td><td><StatusBadge status={line.matchStatus} /></td><td className="num text-right">{formatMoney(line.collectedAmount)}</td><td className="num text-right">{formatMoney(line.netPayable)}</td></tr>)}</tbody></table></div>
+                      </> : <div className="py-3 text-sm text-muted-foreground">No order records have been fetched for this payment yet.</div>}
+                    </div></td></tr> : null}
+                  </React.Fragment>;
+                })}
               </tbody>
             </table>
           </div>

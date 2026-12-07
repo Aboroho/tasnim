@@ -3,27 +3,25 @@
 Next.js 15 App Router, React 19, Tailwind 3.4, Radix primitives with shadcn-style wrappers, TanStack Query, React Hook
 Form + shared Zod schemas.
 
-> Phase 4 has not started; `apps/web` currently contains only `package.json`. This document is the contract the frontend must
-> satisfy.
+> The application has been implemented and is undergoing workflow-level refinement. See `IMPLEMENTATION_STATUS.md` for
+> commands actually run and `docs/implementation-plan-redesign.md` for this redesign pass.
 
 ## Information architecture
 
 ```
 /login
 /(app)
-  /dashboard
-  /orders            list · new · [id] · bulk/CSV
-  /products          list · new · [id] · categories/brands/attributes
-  /inventory         balances · movements · adjustments · transfers
-  /purchases         list · new · [id] (receive, costs)
-  /returns           list · [id] (receive, inspect)
-  /exchanges         list · [id]
-  /couriers          bookings · tracking
-  /settlements       list · [id] (fetch, confirm, corrections)
-  /reports           sales · products · stock · purchases · returns · customers
-  /customers
-  /settings          business · users · roles · channels · audit
-```
+  Overview: /dashboard
+  Orders: /orders/new · /orders · /orders/[id] (return, exchange, courier actions)
+  Catalog: /products · /inventory (balances, movements, adjustments, transfers)
+  Purchasing: /purchases · /suppliers
+  People: /customers
+  Payments: /settlements (provider sync, Payment ID, review, confirm, corrections)
+  Insight: /reports
+  Administration: /settings · /roles · /audit · /catalog setup
+
+Legacy /returns, /exchanges and /couriers routes remain operationally available but are intentionally excluded from the
+primary navigation; these functions belong to order details and delivery operations.
 
 Navigation is filtered by permissions returned from `/auth/me`; the API remains the enforcement point.
 
@@ -46,6 +44,12 @@ Navigation is filtered by permissions returned from `/auth/me`; the API remains 
   optimistic invalidation of affected lists and the dashboard.
 
 ## Key UX requirements
+
+### Product and inventory hierarchy
+
+- Product and inventory screens display base products at the top level. Each base row expands inline to show its variants; child rows never appear as independent top-level products.
+- Inventory totals are server-computed from variants in the active store before product pagination; inactive variants remain visible when their stock matters. Variant adjustments continue through the inventory ledger.
+- Expanded panels use the shared reveal motion, with reduced-motion preference respected. Mobile uses stacked parent cards and variant cards rather than squeezing the desktop table.
 
 ### Full-screen product picker
 

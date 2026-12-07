@@ -127,6 +127,115 @@ export class InventoryService {
     return paginate(rows, total, query.page, query.pageSize);
   }
 
+  /**
+   * Parent-first inventory projection. The parent page is paginated by product, while every
+   * variant is loaded underneath each returned product so aggregated and dormant stock stays visible.
+   */
+  async productsOverview(query: InventoryQueryDto, auth: AuthContext) {
+    const storeId = this.resolveStore(auth, query.storeId);
+    const where: Prisma.ProductWhereInput = {};
+    if (query.categoryId) where.categoryId = query.categoryId;
+    if (query.search) {
+      where.OR = [
+        { name: { contains: query.search } },
+        { baseSku: { contains: query.search } },
+        { variants: { some: { sku: { contains: query.search } } } },
+      ];
+    }
+
+    let filteredProductIds: string[] | undefined;
+    if (query.lowStockOnly === 'true') {
+      const lowStockProducts = await this.prisma.$queryRaw<Array<{ productId: string }>>`
+        SELECT pv.productId
+        FROM ProductVariant pv
+        LEFT JOIN InventoryBalance ib ON ib.variantId = pv.id AND ib.storeId = ${storeId}
+        GROUP BY pv.productId
+        HAVING SUM(COALESCE(ib.onHand, 0) - COALESCE(ib.reserved, 0)) BETWEEN 1 AND ${LOW_STOCK_THRESHOLD}
+      `;
+      filteredProductIds = lowStockProducts.map((row) => row.productId);
+    }
+
+    if (query.inStockOnly === 'true') {
+      const inStockProducts = await this.prisma.$queryRaw<Array<{ productId: string }>>`
+        SELECT DISTINCT pv.productId
+        FROM ProductVariant pv
+        JOIN InventoryBalance ib ON ib.variantId = pv.id
+        WHERE ib.storeId = ${storeId} AND ib.onHand - ib.reserved > 0
+      `;
+      const inStockIds = inStockProducts.map((row) => row.productId);
+      filteredProductIds = filteredProductIds
+        ? filteredProductIds.filter((id) => inStockIds.includes(id))
+        : inStockIds;
+    }
+    if (filteredProductIds) where.id = { in: filteredProductIds };
+
+    const { skip, take } = pageArgs(query);
+    const [products, total] = await this.prisma.$transaction([
+      this.prisma.product.findMany({
+        where,
+        include: {
+          images: { where: { isPrimary: true }, take: 1, select: { url: true } },
+          variants: {
+            orderBy: { sku: 'asc' },
+            include: {
+              attributeValues: { include: { attributeValue: { include: { attribute: true } } } },
+              balances: { where: { storeId } },
+              cost: { select: { averageCost: true } },
+            },
+          },
+        },
+        orderBy: { name: 'asc' },
+        skip,
+        take,
+      }),
+      this.prisma.product.count({ where }),
+    ]);
+
+    const items = products.map((product) => {
+      const variants = product.variants.map((variant) => {
+        const balance = variant.balances[0];
+        return {
+          variantId: variant.id,
+          sku: variant.sku,
+          status: variant.status,
+          attributes: variant.attributeValues
+            .map((link) => ({ name: link.attributeValue.attribute.name, value: link.attributeValue.value }))
+            .sort((a, b) => a.name.localeCompare(b.name)),
+          onHand: balance?.onHand ?? 0,
+          reserved: balance?.reserved ?? 0,
+          available: Math.max(0, (balance?.onHand ?? 0) - (balance?.reserved ?? 0)),
+          withCourier: balance?.withCourier ?? 0,
+          inTransitOut: balance?.inTransitOut ?? 0,
+          damaged: balance?.damaged ?? 0,
+          awaitingInspection: balance?.awaitingInspection ?? 0,
+          averageCost: variant.cost?.averageCost?.toString() ?? null,
+        };
+      });
+      const totalFor = (key: 'onHand' | 'reserved' | 'available' | 'withCourier' | 'inTransitOut' | 'damaged' | 'awaitingInspection') =>
+        variants.reduce((sum, variant) => sum + variant[key], 0);
+      return {
+        productId: product.id,
+        productName: product.name,
+        baseSku: product.baseSku,
+        status: product.status,
+        image: product.images[0]?.url ?? null,
+        variantCount: variants.length,
+        totals: {
+          onHand: totalFor('onHand'),
+          reserved: totalFor('reserved'),
+          available: totalFor('available'),
+          withCourier: totalFor('withCourier'),
+          inTransitOut: totalFor('inTransitOut'),
+          damaged: totalFor('damaged'),
+          awaitingInspection: totalFor('awaitingInspection'),
+        },
+        variants,
+      };
+    });
+
+    return paginate(items, total, query.page, query.pageSize);
+  }
+
   async summary(auth: AuthContext, requestedStoreId?: string) {
     const storeId = this.resolveStore(auth, requestedStoreId);
     const [aggregate, lowStockRows, stockValueRows, skuCount] = await this.prisma.$transaction([

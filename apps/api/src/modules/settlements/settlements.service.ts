@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { CourierSettlementStatus, Prisma, SettlementMatchStatus, SettlementState } from '@prisma/client';
 import { normalizeInvoiceReference } from '@tasnim/shared';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { Errors } from '../../common/errors/business.exception';
+import { BusinessException, Errors } from '../../common/errors/business.exception';
 import { AuditService } from '../../common/services/audit.service';
 import { SteadfastProvider } from '../couriers/steadfast.provider';
 import { money } from '../../common/money/money';
@@ -786,6 +786,52 @@ export class SettlementsService {
         settlementStatus: line.order?.status ?? null,
       })),
     };
+  }
+
+  async syncPayments(page: number, auth: AuthContext) {
+    if (!auth.businessWide && !auth.permissions.includes('settlement.fetch')) {
+      throw Errors.forbidden('Settlement fetch is restricted');
+    }
+    const providerCode = 'steadfast';
+    const { payload, raw } = await this.provider.getPayments(page);
+    const root = asRecord(payload);
+    const nestedData = root?.data;
+    const data = asRecord(nestedData) ?? root;
+    const status = data?.status;
+    if (status !== undefined && status !== 1 && status !== '1' && status !== true) {
+      throw Errors.conflict(stringFrom(data, ['message', 'error']) ?? 'The provider did not return payment records.', 'COURIER_PAYMENT_FAILED');
+    }
+    const candidate = data?.payments ?? data?.items ?? data?.results ?? data?.records;
+    const records = Array.isArray(candidate) ? candidate : Array.isArray(nestedData) ? nestedData : Array.isArray(data) ? data : null;
+    if (!records) {
+      throw Errors.conflict('The provider response did not contain a recognized payments list. No records were changed.', 'COURIER_PAYMENT_RESPONSE_INVALID');
+    }
+
+    const summary = { page, received: records.length, created: 0, alreadyExisting: 0, updated: 0, failed: 0, errors: [] as Array<{ paymentId: string | null; message: string }> };
+    for (const record of records) {
+      const payment = asRecord(record);
+      const paymentId = stringFrom(payment, ['payment_id', 'paymentId', 'id']);
+      if (!paymentId) {
+        summary.failed += 1;
+        summary.errors.push({ paymentId: null, message: 'A payment row did not include a recognized Payment ID.' });
+        continue;
+      }
+      try {
+        const providerId = await this.providerId(providerCode);
+        const existing = await this.prisma.courierSettlement.findUnique({
+          where: { providerId_paymentId: { providerId, paymentId } },
+          select: { id: true },
+        });
+        const fetched = await this.fetch({ paymentId, providerCode }, auth);
+        if (!existing) summary.created += 1;
+        else if (fetched.changed) summary.updated += 1;
+        else summary.alreadyExisting += 1;
+      } catch (error) {
+        summary.failed += 1;
+        summary.errors.push({ paymentId, message: error instanceof BusinessException ? error.message : 'Payment could not be synchronized due to an internal error.' });
+      }
+    }
+    return { ...summary, providerMessage: stringFrom(data, ['message']) ?? null, rawListAvailable: Boolean(raw) };
   }
 
   async listPayments(page: number, auth: AuthContext) {

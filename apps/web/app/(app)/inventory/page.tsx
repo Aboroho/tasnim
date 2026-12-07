@@ -1,8 +1,9 @@
 'use client';
+/* eslint-disable @next/next/no-img-element */
 
 import * as React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftRight, Boxes, Plus, Search, SlidersHorizontal, Truck } from 'lucide-react';
+import { ArrowLeftRight, Boxes, ChevronDown, ChevronRight, Plus, Search, SlidersHorizontal, Truck } from 'lucide-react';
 import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { useToast } from '@/app/providers';
@@ -31,16 +32,15 @@ import { formatDate, formatMoney, formatNumber, titleCase } from '@/lib/utils';
 import { ProductPicker, type PickerVariant } from '@/components/product-picker';
 
 interface BalanceRow {
-  storeId: string;
   variantId: string;
   sku: string;
-  productId: string;
   productName: string;
-  baseSku: string;
-  productStatus: string;
-  image: string | null;
+}
+interface InventoryVariantRow {
+  variantId: string;
+  sku: string;
+  status: string;
   attributes: Array<{ name: string; value: string }>;
-  price: string;
   onHand: number;
   reserved: number;
   available: number;
@@ -49,6 +49,16 @@ interface BalanceRow {
   withCourier: number;
   inTransitOut: number;
   averageCost: string | null;
+}
+interface InventoryProductRow {
+  productId: string;
+  productName: string;
+  baseSku: string;
+  status: string;
+  image: string | null;
+  variantCount: number;
+  totals: Omit<InventoryVariantRow, 'variantId' | 'sku' | 'status' | 'attributes' | 'averageCost'>;
+  variants: InventoryVariantRow[];
 }
 
 interface Summary {
@@ -95,9 +105,24 @@ export default function InventoryPage() {
   const { push } = useToast();
   const [tab, setTab] = React.useState('balances');
   const [page, setPage] = React.useState(1);
+
+  React.useEffect(() => {
+    const selectRequestedTab = (requested?: string | null) => {
+      const value = requested ?? new URLSearchParams(window.location.search).get('tab');
+      if (value === 'transfers' || value === 'movements' || value === 'balances') setTab(value);
+    };
+    const onInventoryNavigation = (event: Event) => {
+      const value = (event as CustomEvent<string>).detail;
+      selectRequestedTab(value);
+    };
+    selectRequestedTab();
+    window.addEventListener('tasnim:inventory-tab', onInventoryNavigation);
+    return () => window.removeEventListener('tasnim:inventory-tab', onInventoryNavigation);
+  }, []);
   const [search, setSearch] = React.useState('');
   const [debounced, setDebounced] = React.useState('');
   const [lowStock, setLowStock] = React.useState(false);
+  const [expandedProducts, setExpandedProducts] = React.useState<Set<string>>(() => new Set());
   const [error, setError] = React.useState<string | null>(null);
 
   const [adjustRow, setAdjustRow] = React.useState<BalanceRow | null>(null);
@@ -127,7 +152,7 @@ export default function InventoryPage() {
   const balancesQuery = useQuery({
     queryKey: ['inventory', me?.activeStoreId, page, debounced, lowStock],
     queryFn: () =>
-      api.page<BalanceRow>('/inventory', {
+      api.page<InventoryProductRow>('/inventory/products', {
         page,
         pageSize: 20,
         search: debounced || undefined,
@@ -293,51 +318,36 @@ export default function InventoryPage() {
           ) : rows.length === 0 ? (
             <EmptyState title="No stock rows" description="Receive a purchase, transfer stock in, or create an adjustment." icon={<Boxes className="h-5 w-5" />} />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Product</th>
-                    <th className="text-right">On hand</th>
-                    <th className="text-right">Reserved</th>
-                    <th className="text-right">Available</th>
-                    <th className="hide-mobile text-right">Courier</th>
-                    <th className="hide-mobile text-right">Damaged</th>
-                    <th className="hide-mobile text-right">Avg cost</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.variantId}>
-                      <td>
-                        <p className="font-medium">{row.productName}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {row.attributes.map((attribute) => attribute.value).join(' / ')} · <span className="font-mono">{row.sku}</span>
-                        </p>
-                      </td>
-                      <td className="num text-right">{row.onHand}</td>
-                      <td className="num text-right">{row.reserved}</td>
-                      <td className="num text-right font-semibold">
-                        <span className={row.available === 0 ? 'text-destructive' : row.available <= 3 ? 'text-amber-600' : ''}>
-                          {row.available}
-                        </span>
-                      </td>
-                      <td className="num text-right hide-mobile">{row.withCourier}</td>
-                      <td className="num text-right hide-mobile">{row.damaged}</td>
-                      <td className="num text-right hide-mobile">{row.averageCost ? formatMoney(row.averageCost) : '—'}</td>
-                      <td className="text-right">
-                        {can('inventory.adjust') ? (
-                          <Button size="iconSm" variant="ghost" onClick={() => setAdjustRow(row)} aria-label="Adjust stock">
-                            <SlidersHorizontal className="h-4 w-4" />
-                          </Button>
-                        ) : null}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <>
+              <div className="hidden overflow-x-auto md:block">
+                <table className="data-table inventory-table">
+                  <thead><tr><th className="w-10"><span className="sr-only">Expand</span></th><th>Product</th><th className="text-right">Physical</th><th className="text-right">Reserved</th><th className="text-right">Available</th><th className="text-right">Courier custody</th><th className="text-right">In transit</th><th className="text-right">Damaged</th><th className="text-right">Actions</th></tr></thead>
+                  <tbody>
+                    {rows.map((product) => {
+                      const expanded = expandedProducts.has(product.productId);
+                      const toggle = () => setExpandedProducts((current) => { const next = new Set(current); expanded ? next.delete(product.productId) : next.add(product.productId); return next; });
+                      return <React.Fragment key={product.productId}>
+                        <tr className="inventory-parent-row">
+                          <td><button type="button" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${product.productName}`} aria-expanded={expanded} onClick={toggle} className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent">{expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</button></td>
+                          <td><div className="flex items-center gap-3"><div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-secondary">{product.image ? <img src={product.image} alt="" className="h-full w-full object-cover" /> : <Boxes className="m-3 h-4 w-4 text-muted-foreground" />}</div><div className="min-w-0"><p className="font-medium">{product.productName}</p><p className="font-mono text-xs text-muted-foreground">{product.baseSku} · {product.variantCount} variants</p><p className="text-[11px] text-muted-foreground">Totals aggregate active variants</p></div></div></td>
+                          <td className="num text-right">{product.totals.onHand}</td><td className="num text-right">{product.totals.reserved}</td>
+                          <td className="num text-right font-semibold"><StockValue value={product.totals.available} /></td>
+                          <td className="num text-right">{product.totals.withCourier}</td><td className="num text-right">{product.totals.inTransitOut}</td><td className="num text-right">{product.totals.damaged}</td>
+                          <td className="text-right">{can('inventory.adjust') ? <span className="text-xs text-muted-foreground">Per variant</span> : '—'}</td>
+                        </tr>
+                        {expanded ? <tr><td colSpan={9} className="!p-0"><div className="variant-panel border-y bg-secondary/35 pl-10"><div className="overflow-x-auto"><table className="data-table child-table"><thead><tr><th>Variant</th><th className="text-right">Physical</th><th className="text-right">Reserved</th><th className="text-right">Available</th><th className="text-right">Courier</th><th className="text-right">In transit</th><th className="text-right">Damaged</th><th className="text-right">Awaiting inspection</th><th className="text-right">Action</th></tr></thead><tbody>{product.variants.map((variant) => <tr key={variant.variantId}><td><p className="font-medium">{variant.attributes.map((attribute) => attribute.value).join(' / ') || 'Default variant'}</p><p className="font-mono text-xs text-muted-foreground">{variant.sku}</p></td><td className="num text-right">{variant.onHand}</td><td className="num text-right">{variant.reserved}</td><td className="num text-right font-semibold"><StockValue value={variant.available} /></td><td className="num text-right">{variant.withCourier}</td><td className="num text-right">{variant.inTransitOut}</td><td className="num text-right">{variant.damaged}</td><td className="num text-right">{variant.awaitingInspection}</td><td className="text-right">{can('inventory.adjust') ? <Button size="iconSm" variant="ghost" onClick={() => setAdjustRow({ variantId: variant.variantId, sku: variant.sku, productName: product.productName })} aria-label={`Adjust ${variant.sku}`}><SlidersHorizontal className="h-4 w-4" /></Button> : '—'}</td></tr>)}</tbody></table></div></div></td></tr> : null}
+                      </React.Fragment>;
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="space-y-2 p-3 md:hidden">
+                {rows.map((product) => {
+                  const expanded = expandedProducts.has(product.productId);
+                  return <article key={product.productId} className="overflow-hidden rounded-xl border bg-card"><div className="flex items-start gap-2 p-3"><button type="button" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${product.productName}`} aria-expanded={expanded} onClick={() => setExpandedProducts((current) => { const next = new Set(current); expanded ? next.delete(product.productId) : next.add(product.productId); return next; })} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent">{expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</button><div className="min-w-0 flex-1"><p className="truncate font-medium">{product.productName}</p><p className="font-mono text-xs text-muted-foreground">{product.baseSku} · {product.variantCount} variants</p><div className="mt-2 grid grid-cols-3 gap-2 text-xs"><StockMetric label="Physical" value={product.totals.onHand} /><StockMetric label="Reserved" value={product.totals.reserved} /><StockMetric label="Available" value={product.totals.available} /></div><p className="mt-2 text-[11px] text-muted-foreground">Parent totals across variants · courier {product.totals.withCourier} · damaged {product.totals.damaged}</p></div></div>{expanded ? <div className="variant-panel divide-y border-t bg-secondary/35">{product.variants.map((variant) => <div key={variant.variantId} className="p-3"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="font-medium">{variant.attributes.map((attribute) => attribute.value).join(' / ') || 'Default variant'}</p><p className="font-mono text-xs text-muted-foreground">{variant.sku}</p></div>{can('inventory.adjust') ? <Button size="iconSm" variant="ghost" onClick={() => setAdjustRow({ variantId: variant.variantId, sku: variant.sku, productName: product.productName })} aria-label={`Adjust ${variant.sku}`}><SlidersHorizontal className="h-4 w-4" /></Button> : null}</div><div className="mt-2 grid grid-cols-3 gap-2 text-xs"><StockMetric label="Physical" value={variant.onHand} /><StockMetric label="Reserved" value={variant.reserved} /><StockMetric label="Available" value={variant.available} /></div><p className="mt-2 text-[11px] text-muted-foreground">Courier {variant.withCourier} · in transit {variant.inTransitOut} · damaged {variant.damaged} · awaiting inspection {variant.awaitingInspection}</p></div>)}</div> : null}</article>;
+                })}
+              </div>
+            </>
           )}
           {balancesQuery.data ? (
             <Pagination page={balancesQuery.data.meta.page} totalPages={balancesQuery.data.meta.totalPages} total={balancesQuery.data.meta.total} onChange={setPage} />
@@ -619,6 +629,15 @@ export default function InventoryPage() {
       />
     </div>
   );
+}
+
+function StockValue({ value }: { value: number }) {
+  const state = value === 0 ? 'Zero stock' : value <= 3 ? 'Low stock' : 'In stock';
+  return <span className={value === 0 ? 'text-destructive' : value <= 3 ? 'text-amber-700' : 'text-emerald-700'} title={state}><span>{value}</span><span className="ml-1 text-[10px] font-medium">{state}</span></span>;
+}
+
+function StockMetric({ label, value }: { label: string; value: number }) {
+  return <div className="rounded-lg bg-background/80 px-2 py-1.5"><p className="text-[10px] text-muted-foreground">{label}</p><p className="num font-semibold"><StockValue value={value} /></p></div>;
 }
 
 function MiniStat({ label, value, highlight }: { label: string; value: number | undefined; highlight?: boolean }) {

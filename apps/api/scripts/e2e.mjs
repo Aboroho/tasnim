@@ -193,6 +193,16 @@ async function main() {
     supplierId: supplier.id,
     purchaseDate: new Date().toISOString(),
     items: [{ variantId, quantity: 5, unitCost: '800.500000' }],
+    additionalCosts: [
+      {
+        type: 'FREIGHT',
+        description: 'E2E inbound freight',
+        amount: '100.00',
+        allocationBasis: 'QUANTITY',
+        isInventoryCost: true,
+        approved: true,
+      },
+    ],
   });
   check('purchase created as draft', purchase.status === 'DRAFT', purchase.status);
   const purchaseItemId = purchase.items?.[0]?.id;
@@ -201,8 +211,17 @@ async function main() {
   const confirmedPurchase = await api('POST', `/api/v1/purchases/${purchase.id}/confirm`);
   check('purchase confirmed', confirmedPurchase.status === 'CONFIRMED', confirmedPurchase.status);
 
+  const firstReceipt = await api('POST', `/api/v1/purchases/${purchase.id}/receive`, {
+    items: [{ purchaseItemId, receivedQty: 2 }],
+  });
+  check('partial receipt recorded', firstReceipt.status === 'PARTIALLY_RECEIVED', firstReceipt.status);
+
+  let stock = await api('GET', `/api/v1/inventory/variants/${variantId}`);
+  let balanceA = balanceFor(stock, storeA.id);
+  check('partial receipt moved only received units', balanceA?.onHand === 2, `onHand=${balanceA?.onHand}`);
+
   const receivedPurchase = await api('POST', `/api/v1/purchases/${purchase.id}/receive`, {
-    items: [{ purchaseItemId, receivedQty: 5 }],
+    items: [{ purchaseItemId, receivedQty: 3 }],
   });
   check(
     'purchase fully received',
@@ -210,10 +229,25 @@ async function main() {
     receivedPurchase.status,
   );
 
-  let stock = await api('GET', `/api/v1/inventory/variants/${variantId}`);
-  let balanceA = balanceFor(stock, storeA.id);
+  const completedPurchase = await api('POST', `/api/v1/purchases/${purchase.id}/complete`);
+  check('purchase completed', completedPurchase.status === 'COMPLETED', completedPurchase.status);
+
+  stock = await api('GET', `/api/v1/inventory/variants/${variantId}`);
+  balanceA = balanceFor(stock, storeA.id);
   assert('received stock landed in the active store', balanceA?.onHand === 5, `onHand=${balanceA?.onHand}`);
-  check('weighted average cost recorded', Number(stock.variant.averageCost) === 800.5, stock.variant.averageCost);
+  check(
+    'landed freight is in the weighted average cost',
+    Number(stock.variant.averageCost) === 820.5,
+    stock.variant.averageCost,
+  );
+
+  await expectFailure(
+    'additional costs are locked after receipt',
+    'POST',
+    `/api/v1/purchases/${purchase.id}/costs`,
+    { type: 'OTHER', amount: '10.00' },
+    { status: 409, code: 'PURCHASE_COSTS_LOCKED' },
+  );
 
   // ── Orders: create (idempotent), reserve, oversell guard, ship, deliver ─
   const orderBody = {

@@ -1,7 +1,8 @@
 # ADR 0002 — Conditional stock updates, append-only ledger, business-wide WAC
 
-- **Status:** Accepted
+- **Status:** Partially superseded by ADR 0005 (ledger/conditional update principles remain accepted; old WAC timing is superseded)
 - **Date:** 2026-12-06
+- **Reconciled:** 2026-12-07
 
 ## Context
 
@@ -17,10 +18,8 @@ wants one cost per variant across the business for margin reporting.
    - performs a **conditional UPDATE** with guards (`onHand >= qty`, `withCourier >= qty`, …),
    - fails with `INSUFFICIENT_STOCK` when zero rows change,
    - writes an append-only `InventoryMovement` with deltas and after-balances.
-3. Cost is business-wide weighted average (`VariantCost`). Purchases and accepted returns change the average; dispatch
-   reduces quantity at the current average. Every change writes `VariantCostLedgerEntry`.
-4. Transfers move stock through `inTransitOut` on the source and `inTransit` semantics on the destination balance, with
-   explicit dispatch and receive steps and discrepancy permission.
+3. Cost is business-wide weighted average (`VariantCost`) across all business-owned custody. Purchase receipt adds owned stock; store/courier/transfer custody moves do not change WAC; confirmed delivery removes delivered quantity at its approved cost basis. Physical return receipt restores the original dispatch cost into owned quarantine; inspection changes sellability only. Each change writes immutable cost evidence. The prior dispatch-time reduction/accepted-inspection return treatment is superseded by ADR 0005 and remains an implementation gap.
+4. Transfers have explicit dispatch and receipt steps. Baseline schema represents source-side `inTransitOut`; an exact-once explicit transfer-in-transit projection/schema treatment remains to be implemented/reconciled. Discrepancy approval policy requires maker-checker for high-risk cases; threshold/category remains open, with no hard-coded value.
 
 ## Consequences
 

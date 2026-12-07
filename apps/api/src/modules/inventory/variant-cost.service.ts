@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { computeWeightedAverage } from '../../common/money/money';
+import { Errors } from '../../common/errors/business.exception';
 
 type Tx = Prisma.TransactionClient;
 
@@ -9,9 +10,9 @@ type Tx = Prisma.TransactionClient;
  * Business-wide weighted average cost per variant.
  *
  * - Purchase receipts add quantity at landed unit cost.
- * - Dispatches reduce quantity at the current average (average unchanged).
- * - Accepted returns re-enter at the original sale cost snapshot, preserving
- *   cost evidence rather than silently valuing them at today's average.
+ * - Custody movements (including dispatch) do not change the owned inventory WAC pool.
+ * - Confirmed delivered quantities reduce the pool at the current average.
+ * - Physically received customer returns re-enter at the recorded historical cost; inspection changes sellability only.
  * - Every change appends an immutable ledger entry.
  */
 @Injectable()
@@ -104,12 +105,15 @@ export class VariantCostService {
     });
   }
 
-  /** Dispatch removes quantity at the current average; average is unchanged. */
-  async reduce(tx: Tx, params: { variantId: string; quantity: number; referenceType: string; referenceId: string }) {
-    if (params.quantity <= 0) return;
+  /** Confirmed delivery removes sold units at the business-wide current average. */
+  async reduceDelivered(tx: Tx, params: { variantId: string; quantity: number; referenceType: string; referenceId: string }): Promise<Prisma.Decimal | null> {
+    if (params.quantity <= 0) return null;
     const current = await this.lock(params.variantId, tx);
-    const average = new Prisma.Decimal(current?.averageCost ?? '0');
-    const newQuantity = Math.max(0, (current?.totalQuantity ?? 0) - params.quantity);
+    if (params.quantity > current.totalQuantity) {
+      throw Errors.conflict('Delivered quantity exceeds the business-owned WAC quantity', 'WAC_QUANTITY_INVARIANT');
+    }
+    const average = new Prisma.Decimal(current.averageCost);
+    const newQuantity = current.totalQuantity - params.quantity;
     const newValue = average.mul(newQuantity);
     await tx.variantCost.update({
       where: { variantId: params.variantId },
@@ -122,7 +126,7 @@ export class VariantCostService {
     await tx.variantCostLedgerEntry.create({
       data: {
         variantId: params.variantId,
-        type: 'SALE_DISPATCH',
+        type: 'SALE_DELIVERED',
         quantityDelta: -params.quantity,
         unitCost: average,
         valueDelta: average.mul(-params.quantity),
@@ -131,10 +135,11 @@ export class VariantCostService {
         referenceId: params.referenceId,
       },
     });
+    return average;
   }
 
-  /** Accepted return re-enters at the original recorded cost. */
-  async returnAccepted(
+  /** Physically received customer return re-enters owned inventory at historical cost, regardless of sellability. */
+  async returnReceived(
     tx: Tx,
     params: {
       variantId: string;
@@ -155,7 +160,7 @@ export class VariantCostService {
     });
     await this.apply(tx, {
       variantId: params.variantId,
-      type: 'RETURN_ACCEPTED',
+      type: 'RETURN_RECEIVED',
       quantityDelta: params.quantity,
       unitCost,
       referenceType: params.referenceType,

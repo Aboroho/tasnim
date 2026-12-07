@@ -60,6 +60,7 @@ interface Order {
   store: { name: string; code: string };
   subtotal: string;
   discountTotal: string;
+  orderDiscount: string | null;
   shippingCharge: string;
   packagingCharge: string;
   totalAmount: string;
@@ -318,7 +319,10 @@ export default function OrderDetailPage() {
             </div>
             <CardContent className="grid gap-2 border-t text-sm sm:grid-cols-2">
               <MoneyRow label="Subtotal" value={order.subtotal} />
-              <MoneyRow label="Discounts" value={`-${order.discountTotal}`} />
+              <MoneyRow label="Discounts total" value={`-${order.discountTotal}`} />
+              {order.orderDiscount === null ? (
+                <p className="text-xs text-amber-800">Legacy discount breakdown is unknown; see source records before repricing.</p>
+              ) : <MoneyRow label="Order-level discount" value={`-${order.orderDiscount}`} />}
               <MoneyRow label="Shipping" value={order.shippingCharge} />
               <MoneyRow label="Packaging" value={order.packagingCharge} />
               <MoneyRow label="Total" value={order.totalAmount} strong />

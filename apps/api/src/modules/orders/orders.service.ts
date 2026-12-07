@@ -10,6 +10,7 @@ import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
 import { VariantCostService } from '../inventory/variant-cost.service';
 import { orderBy, pageArgs, paginate } from '../../common/dto/pagination.dto';
 import { computeOrderTotals } from '../../common/money/order-totals';
+import { AccountingService } from '../accounting/accounting.service';
 import { add, compare, subtract } from '../../common/money/decimal-string';
 import { money } from '../../common/money/money';
 import { ymdCompact } from '../../common/utils/date';
@@ -60,6 +61,7 @@ export class OrdersService {
     private readonly storeContext: StoreContextService,
     private readonly audit: AuditService,
     private readonly sequence: SequenceService,
+    private readonly accounting: AccountingService,
   ) {}
 
   private resolveStore(auth: AuthContext, requested?: string): string {
@@ -339,10 +341,11 @@ export class OrdersService {
 
     const customer = await this.resolveCustomer(dto);
     const paidAmount = money(dto.paidAmount ?? '0').toDecimalPlaces(2);
-    if (paidAmount.greaterThan(money(totals.totalAmount))) {
+    const resultingTotal = totals.totalAmount;
+    if (paidAmount.greaterThan(money(resultingTotal))) {
       throw Errors.validation('Paid amount cannot exceed the order total');
     }
-    const codAmount = subtract(totals.totalAmount, paidAmount.toString());
+    const codAmount = subtract(resultingTotal, paidAmount.toString());
     const orderDate = dto.orderDate ? new Date(dto.orderDate) : new Date();
 
     let orderId: string;
@@ -361,6 +364,7 @@ export class OrdersService {
             customerPhone: customer.phone,
             customerAddress: customer.address,
             subtotal: money(totals.subtotal),
+            orderDiscount: money(totals.orderDiscount),
             discountTotal: money(totals.discountTotal),
             shippingCharge: money(totals.shippingCharge),
             packagingCharge: money(totals.packagingCharge),
@@ -458,13 +462,20 @@ export class OrdersService {
     }
 
     const usingNewItems = Boolean(dto.items?.length);
-    const lineDiscountSum = add(...order.items.map((item) => item.lineDiscount.toString()));
-    const existingOrderDiscount = compare(order.discountTotal.toString(), lineDiscountSum) > 0
-      ? subtract(order.discountTotal.toString(), lineDiscountSum)
-      : '0';
+    const pricingChanged = usingNewItems || dto.orderDiscount !== undefined ||
+      dto.shippingCharge !== undefined || dto.packagingCharge !== undefined;
+    // Legacy aggregate discount cannot be split safely. Require an explicit
+    // reviewed order-level amount before changing any pricing component.
+    if (pricingChanged && order.orderDiscount === null && dto.orderDiscount === undefined) {
+      throw Errors.conflict(
+        'This legacy order has an unclassified discount. Review its discount breakdown and provide an explicit order discount before repricing.',
+        'LEGACY_DISCOUNT_BREAKDOWN_REQUIRED',
+      );
+    }
+    const existingOrderDiscount = order.orderDiscount?.toString() ?? '0';
     let lines: PreparedLine[] | null = null;
     let totals: ReturnType<typeof computeOrderTotals> | null = null;
-    if (usingNewItems) {
+    if (pricingChanged && usingNewItems) {
       const merged = this.mergeItems(dto.items!);
       const prepared = await this.prepareLines(merged, {
         orderDiscount: dto.orderDiscount ?? existingOrderDiscount,
@@ -473,7 +484,7 @@ export class OrdersService {
       });
       lines = prepared.lines;
       totals = prepared.totals;
-    } else {
+    } else if (pricingChanged) {
       const totalsInput = {
         items: order.items.map((item) => ({
           unitPrice: item.unitPrice.toString(),
@@ -499,10 +510,11 @@ export class OrdersService {
       : null;
 
     const paidAmount = money(dto.paidAmount ?? order.paidAmount.toString());
-    if (paidAmount.greaterThan(money(totals.totalAmount))) {
+    const resultingTotal = totals?.totalAmount ?? order.totalAmount.toString();
+    if (paidAmount.greaterThan(money(resultingTotal))) {
       throw Errors.validation('Paid amount cannot exceed the order total');
     }
-    const codAmount = subtract(totals.totalAmount, paidAmount.toString());
+    const codAmount = subtract(resultingTotal, paidAmount.toString());
 
     await this.prisma.$transaction(async (tx) => {
       if (lines) {
@@ -569,11 +581,14 @@ export class OrdersService {
           ...(dto.orderDate === undefined ? {} : { orderDate: new Date(dto.orderDate) }),
           ...(dto.notes === undefined ? {} : { notes: dto.notes }),
           ...(dto.paymentMethod === undefined ? {} : { paymentMethod: dto.paymentMethod }),
-          subtotal: money(totals!.subtotal),
-          discountTotal: money(totals!.discountTotal),
-          shippingCharge: money(totals!.shippingCharge),
-          packagingCharge: money(totals!.packagingCharge),
-          totalAmount: money(totals!.totalAmount),
+          ...(totals ? {
+            subtotal: money(totals.subtotal),
+            orderDiscount: money(totals.orderDiscount),
+            discountTotal: money(totals.discountTotal),
+            shippingCharge: money(totals.shippingCharge),
+            packagingCharge: money(totals.packagingCharge),
+            totalAmount: money(totals.totalAmount),
+          } : {}),
           paidAmount,
           codAmount: money(codAmount),
           notesList: {
@@ -589,7 +604,7 @@ export class OrdersService {
       entityId: id,
       storeId,
       before: { totalAmount: order.totalAmount.toString(), itemCount: order.items.length },
-      after: { totalAmount: totals.totalAmount, items: lines?.length ?? order.items.length },
+      after: { totalAmount: resultingTotal, items: lines?.length ?? order.items.length },
     });
     return this.detail(id, auth);
   }
@@ -719,12 +734,6 @@ export class OrdersService {
           note: note ?? `Dispatched ${order.orderNumber}`,
           createdById: auth.userId,
         });
-        await this.variantCost.reduce(tx, {
-          variantId: item.variantId,
-          quantity: item.quantity,
-          referenceType: 'Order',
-          referenceId: order.id,
-        });
       }
       await tx.stockReservation.updateMany({
         where: { orderId: order.id, status: 'ACTIVE' },
@@ -771,6 +780,7 @@ export class OrdersService {
     let totalDelivered = 0;
     let totalReturned = 0;
     let totalOrdered = 0;
+    const accountingLines: Array<{ orderItemId: string; variantId: string; deliveredQty: number; unitPrice: string; lineDiscount: string; unitCost: string }> = [];
 
     await this.prisma.$transaction(async (tx) => {
       const event = await tx.deliveryEvent.create({
@@ -807,6 +817,20 @@ export class OrdersService {
             id: event.id,
             note: `Delivered ${order.orderNumber}`,
             createdById: auth.userId,
+          });
+          const unitCost = await this.variantCost.reduceDelivered(tx, {
+            variantId: item.variantId,
+            quantity: delivered,
+            referenceType: 'OrderDelivery',
+            referenceId: event.id,
+          });
+          accountingLines.push({
+            orderItemId: item.id,
+            variantId: item.variantId,
+            deliveredQty: delivered,
+            unitPrice: item.unitPrice.toString(),
+            lineDiscount: item.lineDiscount.toString(),
+            unitCost: unitCost?.toString() ?? '0',
           });
         }
         if (damaged + lost > 0) {
@@ -902,6 +926,25 @@ export class OrdersService {
         });
       } else if (dto.courierStatus) {
         await tx.order.update({ where: { id }, data: { courierStatus: dto.courierStatus } });
+      }
+
+      if (accountingLines.length > 0) {
+        await this.accounting.recordEvent(tx, {
+          eventKey: `order-delivery:${event.id}`,
+          eventType: 'ORDER_DELIVERED',
+          sourceType: 'OrderDelivery',
+          sourceId: event.id,
+          payload: {
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            deliveryEventId: event.id,
+            occurredAt: occurredAt.toISOString(),
+            currency: 'BDT',
+            orderDiscount: order.orderDiscount?.toString() ?? null,
+            discountBreakdownKnown: order.orderDiscount !== null,
+            lines: accountingLines,
+          } as unknown as Prisma.InputJsonValue,
+        });
       }
     });
 

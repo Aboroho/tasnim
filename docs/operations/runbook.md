@@ -20,7 +20,7 @@
    - use **Corrections** to attach the order and amounts, with a reason.
 4. Confirm when every line is matched (or explicitly allow unmatched and clean up afterwards).
 5. Verify a sample of orders shows the settlement columns populated.
-6. Export/download the provider statement for the owner's records (outside the system; no accounting entries are created).
+6. Export/download the provider statement for the owner's records. Accounting entries are an approved requirement, but current implementation has no posting module; until accountant-approved mappings are configured, settlement events must remain pending/unposted. Do not create journals with guessed accounts.
 
 ## Month-end
 
@@ -28,7 +28,7 @@
 - Inventory valuation at WAC; investigate negative/damaged anomalies.
 - Purchases report: received quantities, damaged/rejected, additional costs.
 - Settlement report: totals by batch, unmatched/conflict counts.
-- Export CSVs for the owner (reporting only; the system does not produce financial statements).
+- Until the accounting module and accountant-approved mappings are implemented, export operational CSVs only and do not treat them as financial statements. Once implemented, use posted-journal reports separately from operational reports.
 
 ## Post-deploy smoke test
 

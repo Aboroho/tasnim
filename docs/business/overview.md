@@ -1,56 +1,44 @@
-# Business Overview
+# Business overview
 
-## The business
+This is a short orientation. Binding approved rules are in [`business-rules.md`](business-rules.md); unresolved matters are in [`../decisions/OPEN-DECISIONS.md`](../decisions/OPEN-DECISIONS.md). If an older statement here conflicts with those records, the dated approved rules take precedence.
 
-A women's shoes and bags retailer in Bangladesh operating **two stores** (one physical store in Dhaka and one
-online/warehouse operation). Sales arrive through:
+## Business
 
-- Facebook page messages (manual order entry)
-- The business website (orders entered or imported)
-- Phone / WhatsApp
-- Walk-in purchases at the physical store
+A women's shoes and bags retailer in Bangladesh. Base currency is BDT. Launch sales channels are Facebook, Website and Offline. The business operates two physical stores with independent stock. Product catalog, customers and variant weighted-average cost are business-wide. Existing configured channel/store records and historical data remain valid unless an explicit migration is approved.
 
-Products are shoes (sizes 35–42) and bags/wallets (sizes Mini–Oversized), each in multiple colours. The same catalogue is
-shared by both stores; stock is not.
-
-## What the system must do
+## System purpose
 
 | Area | Business need |
 | --- | --- |
-| Catalog | One clean product list with reusable attributes; variants generated automatically with predictable SKUs |
-| Stock | Know exactly what is available per store, what is reserved by pending orders, what is with the courier, what came back, and what is damaged |
-| Cost | One business-wide weighted average cost per variant, updated by purchases and accepted returns |
-| Purchases | Order from suppliers, receive partially, record damaged/rejected pieces, distribute freight and other costs into landed cost |
-| Orders | Fast entry (including bulk/CSV), correct prices at the moment of sale, partial delivery by the courier, no partial dispatch |
-| Returns | Goods come back through the courier or from customers; nothing is resellable until it is physically received and inspected |
-| Exchanges | Replace a returned item with a new fulfilment order linked to the original |
-| Courier | Book Steadfast consignments individually or in bulk; track status without letting courier statuses change stock |
-| Money from courier | Reconcile **Payment IDs** against orders: collected COD, delivery charge, return charge, other deductions, net payable, settlement date |
-| Oversight | Permission-aware access, full audit trail, operational reports (not accounting) |
+| Catalog | Shared products and attributes; variants are SKU, purchasing and stock units |
+| Stock | Independent per-store availability plus explicit custody states: store, courier, transfer transit, return quarantine and damaged |
+| Cost | Business-wide per-variant WAC across business-owned custody; custody moves do not change ownership/value |
+| Purchasing | Purchase orders, actual partial receipts, landed costs, separate supplier invoices and payment allocations |
+| Orders | Fast entry; single-store fulfillment; line-level and order-level price snapshots; partial delivery, but no partial dispatch |
+| Returns | Courier/customer return distinctions; no sellable stock until physical receipt and inspection |
+| Exchanges | New linked replacement fulfillment while retaining original sale history |
+| Courier settlement | Multiple Payment IDs and explicit allocations per order; immutable snapshots/corrections, independent of delivery |
+| Accounting | Double-entry accrual accounting from initial operational release, with July–June fiscal year; accountant-approved mappings only |
+| Oversight | Permission-aware access, audited actions and separate operational vs posted-ledger reports |
 
-## Explicit exclusions
+## Core rules at a glance
 
-- **No accounting/bookkeeping**: no journal entries, ledgers, trial balance or financial statements. Money fields are
-  operational (what the courier collected/charged/paid) and feed reports only.
-- **No payroll**.
-- **No microservices**. A single API process and a single web process, suitable for shared hosting.
+1. Available per store+variant is `onHand - reserved`; reservation is an overlay and no store balances are pooled for an order.
+2. Stock changes are transactional and append-only. Never negative available stock or delete referenced history.
+3. Dispatch transfers custody to courier; confirmed delivery, not dispatch/status, is completed sale/COGS timing.
+4. Courier status is not physical receipt. Physical receipt enters return quarantine; inspection controls sellability.
+5. Transfers are financially neutral and leave business-wide WAC unchanged.
+6. Order-level discount stays distinct and is never allocated to product lines.
+7. Accounting journals are balanced and immutable after posting. Unmapped events stay pending; no guessed account or tax policy.
+8. Server resolves store scope and permissions.
 
-## Core operating rules
+## Not authorized / still open
 
-1. **Stock cannot go negative.** Available = on hand − reserved, guarded at the database update.
-2. **Nothing is deleted if it has history.** Products archive; records are superseded, not erased.
-3. **Courier status ≠ physical stock movement.** A "return received" status at Steadfast does not put goods back on the
-   shelf; a human records the physical receipt and inspection.
-4. **A settlement is applied once.** Corrections supersede allocations and are audited.
-5. **SKUs are stable.** Once variants exist, the base SKU is immutable; variant SKUs are previewed before creation and never
-   silently rewritten.
-6. **Store scope is server-side.** The active store is part of the session; the client cannot widen access by sending an id.
+Payroll is not approved. Do not infer reservation expiry/order numbering/status, employee defaults, privacy retention, host-specific limits, Steadfast field meanings/line identity, chart-of-account mappings, tax/VAT, opening balances or customer charge allocation. See the decision register.
 
-## Daily rhythm supported by the UI
+## Related specifications
 
-1. Morning: dashboard alerts (low stock, orders to dispatch, returns awaiting inspection, unsettled COD).
-2. Sales: create order → reserve stock → confirm → print/enter courier booking → dispatch all items.
-3. Courier updates: delivery outcomes recorded per item (delivered / refused / returned / damaged / lost).
-4. Returns: physical receipt → inspection → accepted units restock at original cost; damaged units go to damaged stock.
-5. Weekly: receive purchase orders (partial allowed), approve additional costs, settle courier Payment IDs, review sales and
-   stock reports.
+- [Domain module specs](../modules/README.md)
+- [Accounting requirements](../accounting/accounting-requirements.md)
+- [Policy reconciliation review](../decisions/BUSINESS-POLICY-REVIEW.md)
+- [Ordered implementation plan](../implementation-plan-operational.md)

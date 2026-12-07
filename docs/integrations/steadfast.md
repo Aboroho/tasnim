@@ -48,8 +48,13 @@ A courier "return received" status is informational until goods are physically r
 
 ## Payments / settlement
 
-- `GET /payments` returns `{ items, page }` with rows like
+- `GET /payments` returns `{ items, page }` (the UI sync action processes the selected page; staff can choose the page number) with rows like
   `{ payment_id: "SFC-88213", amount, method, due_bills, paid_bills, charges, total, status_label, created_at, ready_at, paid_at }`.
+- The authenticated `POST /settlements/sync?page=N` reads the current provider payments page and recognizes documented
+  list containers (`payments`, `items`, `results`, `records`) plus Payment ID spellings (`payment_id`, `paymentId`, `id`).
+  Each recognized ID is fetched through the existing detail route and stored as an immutable snapshot. Existing IDs are
+  re-fetched idempotently; the response reports created, unchanged, updated, and failed counts. This does not auto-confirm
+  allocations. A malformed list response fails without changing records; failed detail requests are returned per ID.
 - `GET /payments/{paymentId}` returns a payout object that includes the settled parcels. The exact per-parcel field names are
   **not publicly documented**, so `normalizePaymentPayload()` accepts several aliases:
   - invoice: `invoice`, `invoice_ref`, `invoice_no`, `invoice_number`, `order_number`
@@ -67,7 +72,7 @@ A courier "return received" status is informational until goods are physically r
 
 1. Match by consignment/tracking via `CourierBooking`, then by invoice against `Order.orderNumber` / booking invoice.
 2. Confirmation requires all lines matched unless `allowUnmatched` is explicitly set.
-3. One active allocation per order; a second settlement touching the same order is rejected.
+3. **Superseded behavior:** current implementation allows only one active allocation per order. Owner-approved policy requires multiple Payment IDs/allocations per order; redesign allocations and derived order summary without deleting history before calling compliant.
 4. Confirmation writes the dedicated `Order` columns (`courierPaymentId`, `courierCollectedAmount`, `courierTotalCharge`,
    `courierReturnCharge`, `courierOtherDeductions`, `courierNetPayable`, `courierSettlementDate`,
    `courierSettlementStatus`, `courierSettlementUpdatedAt`, `courierSettlementBatchId`).

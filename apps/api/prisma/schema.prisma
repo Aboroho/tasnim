@@ -241,6 +241,42 @@ enum MovementDirection {
   OUT
 }
 
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  EXPENSE
+}
+
+enum AccountingPeriodStatus {
+  OPEN
+  CLOSED
+}
+
+enum AccountingEventStatus {
+  PENDING_MAPPING
+  POSTED
+  FAILED
+}
+
+enum JournalEntryStatus {
+  DRAFT
+  POSTED
+  REVERSED
+}
+
+enum JournalSide {
+  DEBIT
+  CREDIT
+}
+
+enum PostingRuleStatus {
+  DRAFT
+  ACTIVE
+  INACTIVE
+}
+
 enum SyncJobStatus {
   PENDING
   RUNNING
@@ -964,6 +1000,8 @@ model Order {
   customerAddress String   @db.VarChar(500)
 
   subtotal        Decimal @db.Decimal(14, 2)
+  // Nullable for legacy orders whose aggregate discount split cannot be verified.
+  orderDiscount   Decimal? @db.Decimal(14, 2)
   discountTotal   Decimal @default(0) @db.Decimal(14, 2)
   shippingCharge  Decimal @default(0) @db.Decimal(14, 2)
   packagingCharge Decimal @default(0) @db.Decimal(14, 2)
@@ -1389,7 +1427,7 @@ model CourierSettlementLine {
   settlement CourierSettlement  @relation(fields: [settlementId], references: [id], onDelete: Cascade)
   snapshot   CourierSettlementSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
   order      Order?             @relation(fields: [orderId], references: [id], onDelete: SetNull)
-  allocation CourierSettlementAllocation?
+  allocations CourierSettlementAllocation[]
 
   @@unique([settlementId, providerLineKey])
   @@index([settlementId, matchStatus])
@@ -1399,7 +1437,7 @@ model CourierSettlementLine {
 model CourierSettlementAllocation {
   id             String   @id @default(uuid()) @db.Char(36)
   settlementId   String   @db.Char(36)
-  lineId         String   @unique @db.Char(36)
+  lineId         String   @db.Char(36)
   orderId        String   @db.Char(36)
   paymentId      String   @db.VarChar(60)
   collectedAmount Decimal @db.Decimal(14, 2)
@@ -1435,6 +1473,138 @@ model CourierSettlementCorrection {
   order      Order?            @relation(fields: [orderId], references: [id], onDelete: SetNull)
 
   @@index([settlementId, correctedAt])
+}
+
+// ---------------------------------------------------------------------------
+// Accounting foundation — mappings remain pending until accountant approval
+// ---------------------------------------------------------------------------
+
+model Account {
+  id           String      @id @default(uuid()) @db.Char(36)
+  code         String      @unique @db.VarChar(40)
+  name         String      @db.VarChar(150)
+  accountType  AccountType
+  description  String?     @db.VarChar(500)
+  isActive     Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  journalLines JournalLine[]
+  postingRuleLines PostingRuleLine[]
+}
+
+model AccountingPeriod {
+  id          String                  @id @default(uuid()) @db.Char(36)
+  name        String                  @db.VarChar(80)
+  startDate   DateTime                @db.Date
+  endDate     DateTime                @db.Date
+  status      AccountingPeriodStatus  @default(OPEN)
+  closedAt    DateTime?
+  closedById  String?                 @db.Char(36)
+  createdAt   DateTime                @default(now())
+
+  journalEntries JournalEntry[]
+
+  @@unique([startDate, endDate])
+  @@index([status, startDate, endDate])
+}
+
+model AccountingEvent {
+  id          String                 @id @default(uuid()) @db.Char(36)
+  eventKey    String                 @unique @db.VarChar(160)
+  eventType   String                 @db.VarChar(80)
+  sourceType  String                 @db.VarChar(60)
+  sourceId    String                 @db.VarChar(80)
+  payload     Json
+  status      AccountingEventStatus  @default(PENDING_MAPPING)
+  attempts    Int                    @default(0)
+  lastError   String?                @db.VarChar(1000)
+  processedAt DateTime?
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+
+  journalEntry JournalEntry?
+
+  @@index([status, createdAt])
+  @@index([sourceType, sourceId])
+}
+
+model PostingRule {
+  id             String            @id @default(uuid()) @db.Char(36)
+  eventType      String            @db.VarChar(80)
+  version        Int               @default(1)
+  status         PostingRuleStatus @default(DRAFT)
+  effectiveFrom  DateTime          @db.Date
+  effectiveTo    DateTime?         @db.Date
+  entryDateField String            @db.VarChar(120)
+  createdById    String?           @db.Char(36)
+  approvedById   String?           @db.Char(36)
+  approvedAt     DateTime?
+  createdAt      DateTime          @default(now())
+
+  lines PostingRuleLine[]
+
+  @@unique([eventType, version])
+  @@index([eventType, status, effectiveFrom, effectiveTo])
+}
+
+model PostingRuleLine {
+  id             String     @id @default(uuid()) @db.Char(36)
+  postingRuleId  String     @db.Char(36)
+  accountId      String     @db.Char(36)
+  amountField    String     @db.VarChar(120)
+  side           JournalSide
+  memo           String?    @db.VarChar(500)
+  createdAt      DateTime   @default(now())
+
+  postingRule PostingRule @relation(fields: [postingRuleId], references: [id], onDelete: Restrict)
+  account     Account     @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([postingRuleId])
+  @@index([accountId])
+}
+
+model JournalEntry {
+  id             String            @id @default(uuid()) @db.Char(36)
+  reference      String            @unique @db.VarChar(60)
+  entryDate      DateTime          @db.Date
+  description    String            @db.VarChar(500)
+  status         JournalEntryStatus @default(DRAFT)
+  currency       String            @default("BDT") @db.VarChar(3)
+  periodId       String            @db.Char(36)
+  eventId        String?           @unique @db.Char(36)
+  reversalOfId   String?           @db.Char(36)
+  createdById    String?           @db.Char(36)
+  postedById     String?           @db.Char(36)
+  postedAt       DateTime?
+  createdAt      DateTime          @default(now())
+
+  period AccountingPeriod @relation(fields: [periodId], references: [id], onDelete: Restrict)
+  event  AccountingEvent? @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  lines  JournalLine[]
+
+  @@index([entryDate, status])
+  @@index([reversalOfId])
+}
+
+model JournalLine {
+  id             String   @id @default(uuid()) @db.Char(36)
+  journalEntryId String   @db.Char(36)
+  accountId      String   @db.Char(36)
+  debit          Decimal  @default(0) @db.Decimal(14, 2)
+  credit         Decimal  @default(0) @db.Decimal(14, 2)
+  memo           String?  @db.VarChar(500)
+  storeId        String?  @db.Char(36)
+  sourceType     String?  @db.VarChar(60)
+  sourceId       String?  @db.VarChar(80)
+  createdAt      DateTime @default(now())
+
+  journalEntry JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+  account      Account      @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([accountId, createdAt])
+  @@index([journalEntryId])
+  @@index([storeId, createdAt])
 }
 
 // ---------------------------------------------------------------------------

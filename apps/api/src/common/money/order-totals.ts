@@ -23,6 +23,7 @@ export interface ComputedOrderLine {
 export interface OrderTotals {
   lines: ComputedOrderLine[];
   subtotal: string;
+  orderDiscount: string;
   discountTotal: string;
   shippingCharge: string;
   packagingCharge: string;
@@ -66,6 +67,7 @@ export function computeOrderTotals(input: OrderTotalsInput): OrderTotals {
   return {
     lines,
     subtotal,
+    orderDiscount,
     discountTotal,
     shippingCharge,
     packagingCharge,

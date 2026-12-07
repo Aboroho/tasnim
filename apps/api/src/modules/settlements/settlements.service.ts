@@ -3,12 +3,14 @@ import { createHash } from 'node:crypto';
 import { CourierSettlementStatus, Prisma, SettlementMatchStatus, SettlementState } from '@prisma/client';
 import { normalizeInvoiceReference } from '@tasnim/shared';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { Errors } from '../../common/errors/business.exception';
+import { BusinessException, Errors } from '../../common/errors/business.exception';
 import { AuditService } from '../../common/services/audit.service';
 import { SteadfastProvider } from '../couriers/steadfast.provider';
 import { money } from '../../common/money/money';
 import { add, round, subtract } from '../../common/money/decimal-string';
 import { orderBy, pageArgs, paginate } from '../../common/dto/pagination.dto';
+import { summarizeActiveAllocations } from './allocation-summary';
+import { AccountingService } from '../accounting/accounting.service';
 import type { AuthContext } from '../../common/auth/auth.types';
 import type {
   ConfirmSettlementDto,
@@ -24,7 +26,7 @@ const SETTLEMENT_INCLUDE = {
     orderBy: { createdAt: 'asc' as const },
     include: {
       order: { select: { id: true, orderNumber: true, customerName: true, status: true, totalAmount: true } },
-      allocation: { select: { id: true, isActive: true, confirmedAt: true, supersededAt: true } },
+      allocations: { orderBy: { confirmedAt: 'desc' as const }, select: { id: true, isActive: true, confirmedAt: true, supersededAt: true } },
     },
   },
   corrections: { orderBy: { correctedAt: 'desc' as const } },
@@ -245,6 +247,7 @@ export class SettlementsService {
     private readonly prisma: PrismaService,
     private readonly provider: SteadfastProvider,
     private readonly audit: AuditService,
+    private readonly accounting: AccountingService,
   ) {}
 
   async list(query: SettlementQueryDto, auth: AuthContext) {
@@ -411,7 +414,7 @@ export class SettlementsService {
         where: {
           settlementId: settlement.id,
           providerLineKey: { notIn: keepKeys },
-          allocation: { is: null },
+          allocations: { none: {} },
         },
       });
 
@@ -518,6 +521,31 @@ export class SettlementsService {
           confirmedById: auth.userId,
         });
       }
+      await this.accounting.recordEvent(tx, {
+        eventKey: `courier-settlement-confirmed:${id}`,
+        eventType: 'COURIER_SETTLEMENT_CONFIRMED',
+        sourceType: 'CourierSettlement',
+        sourceId: id,
+        payload: {
+          paymentId: settlement.paymentId,
+          confirmedAt: new Date().toISOString(),
+          settlementDate: settlement.settlementDate?.toISOString() ?? null,
+          totals: {
+            collected: settlement.collectedTotal.toString(),
+            courierCharges: settlement.courierChargeTotal.toString(),
+            returnCharges: settlement.returnChargeTotal.toString(),
+            otherDeductions: settlement.otherDeductionTotal.toString(),
+            netPayable: settlement.netPayableTotal.toString(),
+          },
+          lines: settlement.lines.map((line) => ({
+            id: line.id, orderId: line.orderId, matchStatus: line.matchStatus,
+            collected: line.collectedAmount.toString(), deliveryCharge: line.deliveryCharge.toString(),
+            returnCharge: line.returnCharge.toString(), otherDeduction: line.otherDeduction.toString(),
+            netPayable: line.netPayable.toString(),
+          })),
+          fieldSemanticsVerified: false,
+        } as unknown as Prisma.InputJsonValue,
+      });
       await tx.courierSettlement.update({
         where: { id },
         data: {
@@ -537,6 +565,52 @@ export class SettlementsService {
     return this.detail(id, auth);
   }
 
+  private async refreshOrderSummary(tx: Prisma.TransactionClient, orderId: string) {
+    await tx.$queryRaw`SELECT id FROM \`Order\` WHERE id = ${orderId} FOR UPDATE`;
+    const active = await tx.courierSettlementAllocation.findMany({
+      where: { orderId, isActive: true },
+      orderBy: { confirmedAt: 'desc' },
+      select: {
+        settlementId: true,
+        paymentId: true,
+        collectedAmount: true,
+        deliveryCharge: true,
+        returnCharge: true,
+        otherDeduction: true,
+        netPayable: true,
+        settlementDate: true,
+      },
+    });
+    const summary = summarizeActiveAllocations(active.map((allocation) => ({
+      settlementId: allocation.settlementId,
+      paymentId: allocation.paymentId,
+      collectedAmount: allocation.collectedAmount.toString(),
+      deliveryCharge: allocation.deliveryCharge.toString(),
+      returnCharge: allocation.returnCharge.toString(),
+      otherDeduction: allocation.otherDeduction.toString(),
+      netPayable: allocation.netPayable.toString(),
+      settlementDate: allocation.settlementDate,
+    })));
+    const isSettled = active.length > 0;
+    await tx.order.update({
+      where: { id: orderId },
+      data: {
+        // These legacy columns are only a derived summary. A singular Payment ID
+        // or batch is emitted only when the active allocation set is singular.
+        courierPaymentId: summary.paymentId,
+        courierCollectedAmount: isSettled ? money(summary.collected) : null,
+        courierTotalCharge: isSettled ? money(add(summary.deliveryCharge, summary.returnCharge, summary.otherDeduction)) : null,
+        courierReturnCharge: isSettled ? money(summary.returnCharge) : null,
+        courierOtherDeductions: isSettled ? money(summary.otherDeduction) : null,
+        courierNetPayable: isSettled ? money(summary.netPayable) : null,
+        courierSettlementDate: summary.settlementDate,
+        courierSettlementStatus: isSettled ? SettlementState.SETTLED : SettlementState.UNSETTLED,
+        courierSettlementUpdatedAt: new Date(),
+        courierSettlementBatchId: summary.settlementId,
+      },
+    });
+  }
+
   private async allocateLine(
     tx: Prisma.TransactionClient,
     input: {
@@ -548,62 +622,34 @@ export class SettlementsService {
       confirmedById: string;
     },
   ) {
-    const activeElsewhere = await tx.courierSettlementAllocation.findFirst({
-      where: { orderId: input.orderId, isActive: true, lineId: { not: input.line.id } },
+    // Serialize summaries for the order before reading active allocations, then
+    // serialize allocation changes for the provider line itself.
+    await tx.$queryRaw`SELECT id FROM \`Order\` WHERE id = ${input.orderId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM CourierSettlementLine WHERE id = ${input.line.id} FOR UPDATE`;
+    const activeOnLine = await tx.courierSettlementAllocation.findFirst({
+      where: { lineId: input.line.id, isActive: true },
     });
-    if (activeElsewhere) {
-      throw Errors.conflict(
-        'This order is already settled in another payment. Use a correction to move it deliberately.',
-        'ORDER_ALREADY_SETTLED',
-      );
+    if (activeOnLine) {
+      throw Errors.conflict('This provider line already has an active allocation', 'SETTLEMENT_LINE_ALREADY_ALLOCATED');
     }
-    const allocationData = {
-      settlementId: input.settlementId,
-      orderId: input.orderId,
-      paymentId: input.paymentId,
-      collectedAmount: input.line.collectedAmount,
-      deliveryCharge: input.line.deliveryCharge,
-      returnCharge: input.line.returnCharge,
-      otherDeduction: input.line.otherDeduction,
-      netPayable: input.line.netPayable,
-      settlementDate: input.settlementDate,
-      isActive: true,
-      confirmedById: input.confirmedById,
-      confirmedAt: new Date(),
-      supersededAt: null,
-    };
-    const existingAllocation = await tx.courierSettlementAllocation.findUnique({
-      where: { lineId: input.line.id },
-    });
-    if (existingAllocation) {
-      await tx.courierSettlementAllocation.update({
-        where: { id: existingAllocation.id },
-        data: allocationData,
-      });
-    } else {
-      await tx.courierSettlementAllocation.create({
-        data: { lineId: input.line.id, ...allocationData },
-      });
-    }
-    const totalCharge = add(
-      add(input.line.deliveryCharge.toString(), input.line.returnCharge.toString()),
-      input.line.otherDeduction.toString(),
-    );
-    await tx.order.update({
-      where: { id: input.orderId },
+    await tx.courierSettlementAllocation.create({
       data: {
-        courierPaymentId: input.paymentId,
-        courierCollectedAmount: input.line.collectedAmount,
-        courierTotalCharge: money(totalCharge),
-        courierReturnCharge: input.line.returnCharge,
-        courierOtherDeductions: input.line.otherDeduction,
-        courierNetPayable: input.line.netPayable,
-        courierSettlementDate: input.settlementDate,
-        courierSettlementStatus: SettlementState.SETTLED,
-        courierSettlementUpdatedAt: new Date(),
-        courierSettlementBatchId: input.settlementId,
+        settlementId: input.settlementId,
+        lineId: input.line.id,
+        orderId: input.orderId,
+        paymentId: input.paymentId,
+        collectedAmount: input.line.collectedAmount,
+        deliveryCharge: input.line.deliveryCharge,
+        returnCharge: input.line.returnCharge,
+        otherDeduction: input.line.otherDeduction,
+        netPayable: input.line.netPayable,
+        settlementDate: input.settlementDate,
+        isActive: true,
+        confirmedById: input.confirmedById,
+        confirmedAt: new Date(),
       },
     });
+    await this.refreshOrderSummary(tx, input.orderId);
   }
 
   async correct(id: string, dto: CorrectSettlementDto, auth: AuthContext) {
@@ -612,7 +658,7 @@ export class SettlementsService {
     }
     const settlement = await this.prisma.courierSettlement.findUnique({
       where: { id },
-      include: { lines: { include: { allocation: true } } },
+      include: { lines: { include: { allocations: { where: { isActive: true } } } } },
     });
     if (!settlement) throw Errors.notFound('Settlement');
     if (!['CONFIRMED', 'CORRECTED', 'PARTIALLY_MATCHED'].includes(settlement.status)) {
@@ -656,20 +702,16 @@ export class SettlementsService {
           },
         });
 
-        if (line.allocation?.isActive) {
+        const activeAllocation = line.allocations.find((allocation) => allocation.isActive);
+        if (activeAllocation) {
           await tx.courierSettlementAllocation.update({
-            where: { id: line.allocation.id },
+            where: { id: activeAllocation.id },
             data: { isActive: false, supersededAt: new Date() },
           });
+          await this.refreshOrderSummary(tx, activeAllocation.orderId);
         }
 
         if (matchStatus === 'MATCHED' && orderId) {
-          const duplicate = await tx.courierSettlementAllocation.findFirst({
-            where: { orderId, isActive: true, lineId: { not: line.id } },
-          });
-          if (duplicate) {
-            throw Errors.conflict('Order is settled by another active line', 'ORDER_ALREADY_SETTLED');
-          }
           await this.allocateLine(tx, {
             settlementId: id,
             line: {
@@ -685,19 +727,9 @@ export class SettlementsService {
             settlementDate: settlement.settlementDate,
             confirmedById: auth.userId,
           });
-        } else if (orderId && line.allocation?.isActive) {
-          // Correction removed the allocation: reset order settlement state.
-          await tx.order.update({
-            where: { id: orderId },
-            data: {
-              courierSettlementStatus: SettlementState.CORRECTED,
-              courierSettlementUpdatedAt: new Date(),
-              courierNetPayable: net,
-            },
-          });
         }
 
-        await tx.courierSettlementCorrection.create({
+        const correction = await tx.courierSettlementCorrection.create({
           data: {
             settlementId: id,
             orderId: orderId ?? null,
@@ -714,6 +746,24 @@ export class SettlementsService {
             } as unknown as Prisma.InputJsonValue,
             correctedById: auth.userId,
           },
+        });
+        await this.accounting.recordEvent(tx, {
+          eventKey: `courier-settlement-correction:${correction.id}`,
+          eventType: 'COURIER_SETTLEMENT_CORRECTED',
+          sourceType: 'CourierSettlementCorrection',
+          sourceId: correction.id,
+          payload: {
+            settlementId: id,
+            orderId: orderId ?? null,
+            correctedAt: correction.correctedAt.toISOString(),
+            reason: dto.reason,
+            before,
+            after: {
+              orderId, matchStatus, collectedAmount: collected.toString(),
+              deliveryCharge: delivery.toString(), returnCharge: returnCharge.toString(),
+              otherDeduction: other.toString(), netPayable: net.toString(),
+            },
+          } as unknown as Prisma.InputJsonValue,
         });
       }
 
@@ -786,6 +836,52 @@ export class SettlementsService {
         settlementStatus: line.order?.status ?? null,
       })),
     };
+  }
+
+  async syncPayments(page: number, auth: AuthContext) {
+    if (!auth.businessWide && !auth.permissions.includes('settlement.fetch')) {
+      throw Errors.forbidden('Settlement fetch is restricted');
+    }
+    const providerCode = 'steadfast';
+    const { payload, raw } = await this.provider.getPayments(page);
+    const root = asRecord(payload);
+    const nestedData = root?.data;
+    const data = asRecord(nestedData) ?? root;
+    const status = data?.status;
+    if (status !== undefined && status !== 1 && status !== '1' && status !== true) {
+      throw Errors.conflict(stringFrom(data, ['message', 'error']) ?? 'The provider did not return payment records.', 'COURIER_PAYMENT_FAILED');
+    }
+    const candidate = data?.payments ?? data?.items ?? data?.results ?? data?.records;
+    const records = Array.isArray(candidate) ? candidate : Array.isArray(nestedData) ? nestedData : Array.isArray(data) ? data : null;
+    if (!records) {
+      throw Errors.conflict('The provider response did not contain a recognized payments list. No records were changed.', 'COURIER_PAYMENT_RESPONSE_INVALID');
+    }
+
+    const summary = { page, received: records.length, created: 0, alreadyExisting: 0, updated: 0, failed: 0, errors: [] as Array<{ paymentId: string | null; message: string }> };
+    for (const record of records) {
+      const payment = asRecord(record);
+      const paymentId = stringFrom(payment, ['payment_id', 'paymentId', 'id']);
+      if (!paymentId) {
+        summary.failed += 1;
+        summary.errors.push({ paymentId: null, message: 'A payment row did not include a recognized Payment ID.' });
+        continue;
+      }
+      try {
+        const providerId = await this.providerId(providerCode);
+        const existing = await this.prisma.courierSettlement.findUnique({
+          where: { providerId_paymentId: { providerId, paymentId } },
+          select: { id: true },
+        });
+        const fetched = await this.fetch({ paymentId, providerCode }, auth);
+        if (!existing) summary.created += 1;
+        else if (fetched.changed) summary.updated += 1;
+        else summary.alreadyExisting += 1;
+      } catch (error) {
+        summary.failed += 1;
+        summary.errors.push({ paymentId, message: error instanceof BusinessException ? error.message : 'Payment could not be synchronized due to an internal error.' });
+      }
+    }
+    return { ...summary, providerMessage: stringFrom(data, ['message']) ?? null, rawListAvailable: Boolean(raw) };
   }
 
   async listPayments(page: number, auth: AuthContext) {

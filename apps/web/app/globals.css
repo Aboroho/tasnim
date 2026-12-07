@@ -73,6 +73,44 @@
   .mobile-card-row {
     @apply flex items-center justify-between gap-3;
   }
+  .data-table th.text-right,
+  .data-table td.text-right {
+    text-align: right;
+  }
+  .data-table th,
+  .data-table td {
+    vertical-align: middle;
+  }
+  .variant-panel {
+    animation: variant-reveal 180ms ease-out both;
+  }
+  .product-parent-row:hover,
+  .inventory-parent-row:hover {
+    background: hsl(var(--secondary) / 0.45);
+  }
+  .child-table {
+    @apply text-xs;
+  }
+  .child-table th {
+    @apply bg-secondary/40 text-[10px];
+  }
+  .loading-dot {
+    @apply h-2 w-2 animate-pulse rounded-full bg-primary;
+  }
+}
+
+@keyframes variant-reveal {
+  from { opacity: 0; transform: translateY(-0.35rem); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @media (max-width: 767px) {

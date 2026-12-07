@@ -10,6 +10,7 @@ import { allocate, add, compare, multiply, round, subtract } from '../../common/
 import { cost, money } from '../../common/money/money';
 import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
 import { VariantCostService } from '../inventory/variant-cost.service';
+import { AccountingService } from '../accounting/accounting.service';
 import type { AuthContext } from '../../common/auth/auth.types';
 import type {
   AdditionalCostInputDto,
@@ -62,6 +63,7 @@ export class PurchasesService {
     private readonly storeContext: StoreContextService,
     private readonly audit: AuditService,
     private readonly sequence: SequenceService,
+    private readonly accounting: AccountingService,
   ) {}
 
   async list(query: PurchaseQueryDto, auth: AuthContext) {
@@ -422,6 +424,7 @@ export class PurchasesService {
         },
       });
 
+      const accountingLines: Array<Record<string, string | number>> = [];
       for (const input of lines) {
         const item = purchase.items.find((entry) => entry.id === input.purchaseItemId);
         if (!item) throw Errors.validation('Purchase line does not belong to this purchase');
@@ -480,6 +483,16 @@ export class PurchasesService {
             note: input.note ?? null,
           },
         });
+        accountingLines.push({
+          purchaseItemId: item.id,
+          variantId: item.variantId,
+          receivedQty: input.receivedQty,
+          sellableQty: goodQty,
+          damagedQty: damaged,
+          rejectedQty: rejected,
+          unitCost: item.unitCost.toString(),
+          landedUnitCost: landedUnitCost.toString(),
+        });
         await tx.purchaseItem.update({
           where: { id: item.id },
           data: { receivedQty: item.receivedQty + input.receivedQty },
@@ -492,6 +505,20 @@ export class PurchasesService {
       await tx.purchase.update({
         where: { id },
         data: { status: fullyReceived ? 'FULLY_RECEIVED' : 'PARTIALLY_RECEIVED' },
+      });
+      await this.accounting.recordEvent(tx, {
+        eventKey: `purchase-receipt:${receipt.id}`,
+        eventType: 'PURCHASE_RECEIPT_RECORDED',
+        sourceType: 'PurchaseReceipt',
+        sourceId: receipt.id,
+        payload: {
+          purchaseId: id,
+          purchaseReference: purchase.reference,
+          storeId,
+          receivedAt: receipt.receivedAt.toISOString(),
+          lines: accountingLines,
+          note: 'Inventory/AP posting remains pending accountant-approved mapping.',
+        } as unknown as Prisma.InputJsonValue,
       });
       return receipt.id;
     });

@@ -42,6 +42,7 @@ the target is Hostinger Business Web Hosting.
 | `returns`, `exchanges` | returns with receipt + inspection, replacement fulfilment |
 | `couriers`, `settlements` | Steadfast adapter, bookings, tracking, Payment-ID reconciliation |
 | `reports`, `dashboard` | operational reporting and alerts |
+| `accounting` | chart of accounts, July–June periods, balanced manual journals, pending accounting source events; automatic posting rules remain unimplemented |
 | `audit`, `settings`, `uploads`, `health` | oversight and platform |
 
 ## Data integrity strategy
@@ -52,7 +53,8 @@ the target is Hostinger Business Web Hosting.
   `CourierTrackingEvent`, `DeliveryEvent`, `OrderItemDeliveryOutcome`, `AuditLog`.
 - **Transactions** wrap multi-row operations (dispatch, delivery, receipt, confirmation, corrections).
 - **Idempotency**: order creation keys (`IdempotencyRequest`/`Order` idempotency), courier booking per order with a unique
-  invoice reference, settlement uniqueness on `(providerId, paymentId)`, allocation one-active-per-line/order.
+  invoice reference, settlement uniqueness on `(providerId, paymentId)`. Owner-approved multiple allocations per order are required; current one-active-per-order rule is a known implementation gap. Per-line identity must be based on verified provider identity, not a fallback array index.
+- **Accounting**: approved requirement is double-entry accrual from initial operational release; immutable journals and source events, July–June periods, accountant-approved mappings only. A minimal schema/API foundation exists in the current branch, but automatic posting rules/processor and mapped operational posting are not implemented; no mappings may be guessed. See `docs/accounting/accounting-requirements.md`.
 - **Snapshots**: order items store product name, variant SKU, unit price, unit cost and landing snapshot so later catalogue
   edits never change history.
 

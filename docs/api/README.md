@@ -1,5 +1,7 @@
 # API Reference
 
+> This endpoint list describes the current code baseline, not full compliance with owner-approved policy dated 2026-12-07. Separate order discounts, delivery-time WAC changes, multi-Settlement-IDs-per-order allocation logic, and a minimal accounting foundation (accounts, annual periods, balanced manual draft/post, pending event capture) are implemented in the current branch, but additive migrations are not MySQL-applied. Automatic posting-rule configuration/processing, supplier invoice/payment APIs and several other workflows remain incomplete. See `docs/decisions/BUSINESS-POLICY-REVIEW.md` before relying on domain completeness.
+
 Base URL: `/api/v1` (production: `https://<domain>/api/v1`). Interactive docs: `/api/docs` (Swagger, cookie auth).
 
 ## Envelope
@@ -47,6 +49,7 @@ State-changing requests must send `X-CSRF-Token` equal to the `tasnim_csrf` cook
 | Settlements | `GET /settlements`, `POST /settlements/fetch` (`{ paymentId }`), `POST /settlements/:id/confirm`, `POST /settlements/:id/corrections`, `POST /settlements/lines/:lineId/remove`, `GET /settlements/:id/orders`, `GET /settlements/payments` |
 | Reports | `GET /reports/sales|products|inventory-valuation|purchases|returns|settlements|customers|stock-movements` |
 | Dashboard | `GET /dashboard/summary`, `GET /dashboard/badges` |
+| Accounting | `GET/POST /accounting/accounts`, `GET /accounting/periods`, `POST /accounting/periods/fiscal-year`, `POST /accounting/periods/:id/close`, `GET /accounting/journals`, `POST /accounting/journals/manual`, `POST /accounting/journals/:id/post|reverse`, `GET/POST /accounting/posting-rules`, `POST /accounting/posting-rules/:id/activate`, `GET /accounting/events/pending`, `POST /accounting/events/:id/process` |
 | Admin | `/users`, `/roles`, `/stores`, `/employees`, `/settings`, `/audit-logs`, `/uploads` |
 
 ## Pagination & filtering

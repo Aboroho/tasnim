@@ -29,6 +29,7 @@ import { AuditModule } from './modules/audit/audit.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { AccountingModule } from './modules/accounting/accounting.module';
 import { AppController } from './app.controller';
 
 @Module({
@@ -69,6 +70,7 @@ import { AppController } from './app.controller';
     SettlementsModule,
     ReportsModule,
     DashboardModule,
+    AccountingModule,
     AuditModule,
     SettingsModule,
     UploadsModule,

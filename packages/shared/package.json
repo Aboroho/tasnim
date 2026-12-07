@@ -1,0 +1,24 @@
+{
+  "name": "@tasnim/shared",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src --max-warnings=0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "eslint": "^9.17.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.18.0"
+  },
+  "dependencies": {
+    "zod": "^3.24.1"
+  }
+}

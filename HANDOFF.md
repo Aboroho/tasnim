@@ -1,0 +1,88 @@
+# Handoff
+
+## Where the project stands
+
+- **Phase 1 (workspace)** and **Phase 2 (database definition)** are complete.
+- **Phase 3 (API)** is code-complete: every domain module, guards, validation, Swagger, seed and unit tests exist.
+- **Phase 4 (frontend)** is implemented (24 routes) and builds.
+- **Runtime integration is verified in CI** (PR #1, run 47771489867): MySQL 8.4 migration, seed, API build/boot, the
+  read-only smoke suite and the write-path E2E (purchase → receive → order → return → exchange → transfer) all pass.
+  Browser QA, phone viewport, non-admin roles and live Steadfast calls remain unverified.
+
+## What was actually executed (do not overstate)
+
+```bash
+cd apps/api
+node scripts/offline-prisma.mjs validate   # 64 models, 29 enums
+./node_modules/.bin/tsc -p tsconfig.json --noEmit   # exit 0
+./node_modules/.bin/jest --runInBand                # 14/14 passing
+
+cd ../../apps/web
+./node_modules/.bin/tsc --noEmit                     # exit 0
+./node_modules/.bin/next build                       # exit 0 — 24 routes
+```
+
+Executed in CI (not in this sandbox): `prisma generate`, `prisma migrate deploy`, `prisma:seed`, `nest build`, API boot,
+`scripts/smoke.mjs` and `scripts/e2e.mjs` — all green in run 47771489867. The E2E covers partial receiving, landed cost,
+weighted average cost, reservation/dispatch/delivery stock math, returns, exchanges and transfers. Blocked here only:
+`prisma generate` (engine download from `binaries.prisma.sh`) and MySQL. Still unverified anywhere: browser/API
+integration, phone viewport, non-admin roles and live Steadfast booking/settlement.
+
+## Exact next task
+
+**Do the browser walkthrough against a running API (CI proves the server side; nobody has clicked through the UI).**
+
+1. Locally (network + MySQL 8): `pnpm install && pnpm --filter @tasnim/shared build`, `prisma generate`,
+   `prisma migrate deploy`, `prisma:seed`, `pnpm dev:api`, then `pnpm smoke` and `pnpm test:e2e` in another shell (the
+   same scripts CI runs; the E2E creates uniquely named records, so use a non-production database).
+2. With the API up, run `pnpm dev:web` and walk the full flow at a phone width and as a non-admin role:
+   catalog setup → product → purchase (costs + receive) → order → confirm → dispatch → courier booking → delivery
+   outcome → return → inspect → exchange → settlement fetch/confirm/correct.
+3. Record the real Steadfast booking and Payment ID payloads; adjust the settlement normalizer only if field names
+   differ, keeping raw snapshots intact.
+4. Update `IMPLEMENTATION_STATUS.md`, `CHANGELOG.md` and this file with observed results.
+
+## Before Phase 4 can be called done
+
+- ~~Run migrations + seed against MySQL 8~~ — done in CI run 47771489867.
+- ~~Boot the API and exercise the endpoint surface over HTTP~~ — done by `scripts/smoke.mjs` in the same run.
+- ~~Verify the write path (purchase/receipt, order/delivery, return, exchange, transfer)~~ — done by `scripts/e2e.mjs`.
+- Test the web app in a browser on a phone viewport and verify permission-aware navigation as a non-admin role.
+- Verify one real Steadfast booking and one real Payment ID settlement; record the raw payload shape and adjust the
+  normalizer if the field names differ.
+
+## Environment gotchas
+
+- Prisma CLI (`validate/generate/migrate diff`) needs `binaries.prisma.sh`; this sandbox cannot reach it. Use
+  `apps/api/scripts/offline-prisma.mjs` to revalidate schema/types/DDL if you change the schema.
+- The offline generator writes an `index.d.ts` whose runtime import is patched to
+  `@prisma/client/runtime/library`. `tsconfig.json` maps `.prisma/client/*` to `node_modules/.prisma/client/*`. On a machine
+  with network access, `prisma generate` replaces both and the workarounds become harmless.
+- There is no `@prisma/client` runtime `index.js` here, so any test that instantiates Prisma will fail in this sandbox;
+  current tests deliberately cover pure logic only.
+- `pnpm --filter @tasnim/api typecheck` runs `prisma generate` first (correct for CI with network). Offline, invoke `tsc`
+  directly as shown above.
+- No MySQL/Docker/mysqld is installed. Do not claim migrations ran.
+
+## Key files
+
+| Area | Path |
+| --- | --- |
+| Schema (64 models) | `apps/api/prisma/schema.prisma` |
+| Initial migration SQL | `apps/api/prisma/migrations/20261206000000_init/migration.sql` |
+| Seed | `apps/api/prisma/seed.ts` |
+| App wiring | `apps/api/src/app.module.ts`, `src/main.ts` |
+| Money helpers | `apps/api/src/common/money/*` |
+| Inventory ledger | `apps/api/src/modules/inventory/inventory-ledger.service.ts` |
+| WAC | `apps/api/src/modules/inventory/variant-cost.service.ts` |
+| Orders | `apps/api/src/modules/orders/orders.service.ts` |
+| Settlements | `apps/api/src/modules/settlements/settlements.service.ts` |
+| Courier adapter | `apps/api/src/modules/couriers/steadfast.provider.ts` |
+| Permissions catalog | `packages/shared/src/permissions.ts` |
+
+## Default credentials / config
+
+- Admin email: `SEED_ADMIN_EMAIL` (default `admin@tasnim.local`)
+- Admin password: `SEED_ADMIN_PASSWORD` (default `ChangeMe123!`, must change on first login)
+- Two stores seeded: `DHAKA-01`, `ONLINE-01`
+- Channels: FACEBOOK, WEBSITE, OFFLINE, WHATSAPP, PHONE

@@ -1,0 +1,152 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '22'
+  PNPM_VERSION: '10.34.9'
+  DATABASE_URL: mysql://root:root@127.0.0.1:3306/tasnim_test
+
+jobs:
+  api-static:
+    name: API · typecheck + unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tasnim/shared build
+      - name: Prisma generate
+        run: pnpm --filter @tasnim/api prisma:generate
+        env:
+          DATABASE_URL: mysql://root:root@127.0.0.1:3306/tasnim_test
+      - name: Typecheck
+        id: typecheck
+        run: pnpm --filter @tasnim/api exec tsc -p tsconfig.json --noEmit 2>&1 | tee /tmp/tsc.log; exit ${PIPESTATUS[0]}
+      - name: Surface type errors as annotations
+        if: failure()
+        run: |
+          grep -E "error TS" /tmp/tsc.log | head -80 | while IFS= read -r line; do
+            echo "::error title=tsc::$line"
+          done
+      - run: pnpm --filter @tasnim/api test
+
+  web-build:
+    name: Web · typecheck + production build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tasnim/shared build
+      - run: pnpm --filter @tasnim/api prisma:generate
+        env:
+          DATABASE_URL: mysql://root:root@127.0.0.1:3306/tasnim_test
+      - run: pnpm --filter @tasnim/web exec tsc --noEmit
+      - run: pnpm --filter @tasnim/web build
+
+  api-runtime:
+    name: API · migrate, seed, boot, smoke
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: tasnim_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      NODE_ENV: test
+      PORT: '4000'
+      APP_TIMEZONE: Asia/Dhaka
+      API_PUBLIC_URL: http://127.0.0.1:4000
+      CORS_ORIGINS: http://localhost:3000
+      COOKIE_SECURE: 'false'
+      SEED_ADMIN_EMAIL: admin@tasnim.local
+      SEED_ADMIN_PASSWORD: ChangeMe123!
+      UPLOAD_DIR: ./uploads
+      COURIER_PROVIDER: mock
+      STEADFAST_BASE_URL: https://portal.packzy.com/api/v1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tasnim/shared build
+      - name: Prisma generate
+        run: pnpm --filter @tasnim/api prisma:generate
+      - name: Apply migrations
+        run: pnpm --filter @tasnim/api exec prisma migrate deploy
+      - name: Seed
+        id: seed
+        run: pnpm --filter @tasnim/api prisma:seed 2>&1 | tee /tmp/seed.log; exit ${PIPESTATUS[0]}
+      - name: Surface seed errors as annotations
+        if: failure()
+        run: |
+          tail -n 60 /tmp/seed.log | while IFS= read -r line; do
+            echo "::error title=seed::$line"
+          done
+      - name: Build API
+        run: pnpm --filter @tasnim/api exec nest build
+      - name: Boot API and run smoke test
+        id: smoke
+        run: |
+          node apps/api/dist/main.js > /tmp/api.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4000/health > /dev/null; then break; fi
+            sleep 2
+          done
+          node apps/api/scripts/smoke.mjs 2>&1 | tee /tmp/smoke.log; exit ${PIPESTATUS[0]}
+      - name: End-to-end business flow
+        id: e2e
+        run: node apps/api/scripts/e2e.mjs 2>&1 | tee /tmp/e2e.log; exit ${PIPESTATUS[0]}
+      - name: Surface e2e failures as annotations
+        if: failure()
+        run: |
+          [ -f /tmp/e2e.log ] || exit 0
+          grep -E "FAIL|aborted|E2E complete" /tmp/e2e.log | head -60 | while IFS= read -r line; do
+            echo "::error title=e2e::$line"
+          done
+      - name: Surface smoke failures as annotations
+        if: failure()
+        run: |
+          grep -E "FAIL|Smoke test|crash" /tmp/smoke.log | head -60 | while IFS= read -r line; do
+            echo "::error title=smoke::$line"
+          done
+      - name: API errors on failure
+        if: failure()
+        run: |
+          grep -A 10 -E "ExceptionFilter.*(ERROR|Error)" /tmp/api.log | head -n 80 | while IFS= read -r line; do
+            echo "::error title=api-log::$line"
+          done

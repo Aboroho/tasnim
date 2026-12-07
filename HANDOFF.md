@@ -5,8 +5,9 @@
 - **Phase 1 (workspace)** and **Phase 2 (database definition)** are complete.
 - **Phase 3 (API)** is code-complete: every domain module, guards, validation, Swagger, seed and unit tests exist.
 - **Phase 4 (frontend)** is implemented (24 routes) and builds.
-- **Runtime integration is verified in CI** (PR #1, run 47707113618): MySQL 8.4 migration, seed, API build and boot, and
-  the HTTP smoke test all pass. Browser QA, phone viewport, non-admin roles and live Steadfast calls remain unverified.
+- **Runtime integration is verified in CI** (PR #1, run 47771489867): MySQL 8.4 migration, seed, API build/boot, the
+  read-only smoke suite and the write-path E2E (purchase → receive → order → return → exchange → transfer) all pass.
+  Browser QA, phone viewport, non-admin roles and live Steadfast calls remain unverified.
 
 ## What was actually executed (do not overstate)
 
@@ -21,17 +22,19 @@ cd ../../apps/web
 ./node_modules/.bin/next build                       # exit 0 — 24 routes
 ```
 
-Executed in CI (not in this sandbox): `prisma generate`, `prisma migrate deploy`, `prisma:seed`, `nest build`, API boot
-and `scripts/smoke.mjs` — all green in run 47707113618. Blocked here only: `prisma generate` (engine download from
-`binaries.prisma.sh`) and MySQL. Still unverified anywhere: browser/API integration, phone viewport, non-admin roles and
-live Steadfast booking/settlement.
+Executed in CI (not in this sandbox): `prisma generate`, `prisma migrate deploy`, `prisma:seed`, `nest build`, API boot,
+`scripts/smoke.mjs` and `scripts/e2e.mjs` — all green in run 47771489867. The E2E covers partial receiving, landed cost,
+weighted average cost, reservation/dispatch/delivery stock math, returns, exchanges and transfers. Blocked here only:
+`prisma generate` (engine download from `binaries.prisma.sh`) and MySQL. Still unverified anywhere: browser/API
+integration, phone viewport, non-admin roles and live Steadfast booking/settlement.
 
 ## Exact next task
 
 **Do the browser walkthrough against a running API (CI proves the server side; nobody has clicked through the UI).**
 
 1. Locally (network + MySQL 8): `pnpm install && pnpm --filter @tasnim/shared build`, `prisma generate`,
-   `prisma migrate deploy`, `prisma:seed`, `pnpm dev:api`, then `pnpm smoke` in another shell (same script CI runs).
+   `prisma migrate deploy`, `prisma:seed`, `pnpm dev:api`, then `pnpm smoke` and `pnpm test:e2e` in another shell (the
+   same scripts CI runs; the E2E creates uniquely named records, so use a non-production database).
 2. With the API up, run `pnpm dev:web` and walk the full flow at a phone width and as a non-admin role:
    catalog setup → product → purchase (costs + receive) → order → confirm → dispatch → courier booking → delivery
    outcome → return → inspect → exchange → settlement fetch/confirm/correct.
@@ -41,8 +44,9 @@ live Steadfast booking/settlement.
 
 ## Before Phase 4 can be called done
 
-- ~~Run migrations + seed against MySQL 8~~ — done in CI run 47707113618.
+- ~~Run migrations + seed against MySQL 8~~ — done in CI run 47771489867.
 - ~~Boot the API and exercise the endpoint surface over HTTP~~ — done by `scripts/smoke.mjs` in the same run.
+- ~~Verify the write path (purchase/receipt, order/delivery, return, exchange, transfer)~~ — done by `scripts/e2e.mjs`.
 - Test the web app in a browser on a phone viewport and verify permission-aware navigation as a non-admin role.
 - Verify one real Steadfast booking and one real Payment ID settlement; record the raw payload shape and adjust the
   normalizer if the field names differ.

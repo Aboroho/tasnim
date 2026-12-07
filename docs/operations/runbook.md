@@ -46,6 +46,19 @@ returns, exchanges, couriers (providers/bookings/ping), settlements, customers, 
 users, audit and variant search. It fails loudly if an endpoint is missing, the envelope changes or login/CSRF breaks.
 CI (`.github/workflows/ci.yml`) runs the same script against MySQL 8.4 after `prisma migrate deploy` and seeding.
 
+### End-to-end business flow
+
+After the smoke test passes, exercise the write path on a non-production database:
+
+```bash
+pnpm test:e2e
+```
+
+It creates its own category attribute, product/variant, supplier, purchase (two receipts with an approved freight cost),
+order (including an idempotent replay), delivery outcome, return/inspection, exchange and inter-store transfer, asserting
+the stock invariants along the way. Every record is suffixed per run, so it can be repeated; it does **not** call a real
+courier or create settlements. Do not point it at production.
+
 ## Common failures
 
 | Symptom | Likely cause | Action |

@@ -1,6 +1,6 @@
 # Implementation Status
 
-_Last updated: 2026-12-06 (Phase 4 — frontend implemented and built; API runtime verified end-to-end in CI; browser QA and live Steadfast calls still pending)_
+_Last updated: 2026-12-06 (Phase 4 — API and web implemented; build, read-only smoke and write-path E2E green in CI; browser QA and live Steadfast calls still pending)_
 
 ## Honest verification summary
 
@@ -8,8 +8,8 @@ _Last updated: 2026-12-06 (Phase 4 — frontend implemented and built; API runti
 | --- | --- | --- |
 | `prisma/schema.prisma` parses and produces DDL | ✅ executed | `node scripts/offline-prisma.mjs validate` → `Schema valid: 64 models, 29 enums` |
 | TypeScript API type-check | ✅ executed | `./node_modules/.bin/tsc -p tsconfig.json --noEmit` → exit 0 |
-| API unit tests | ✅ executed | `jest --runInBand` → 4 suites, 14 tests, all passing (pure money/pricing/normalisation/status mapping) |
-| MySQL migration executed | ✅ executed (CI) | PR #1 CI run [47707113618](https://github.com/Aboroho/tasnim/actions/runs/47707113618): `prisma migrate deploy` on MySQL 8.4, exit 0 |
+| API unit tests | ✅ executed | `jest --runInBand` → 5 suites, 25 tests, all passing (money/pricing, SKU/phone rules, courier/return mapping, settlement normalisation) |
+| MySQL migration executed | ✅ executed (CI) | PR #1 CI run [47771489867](https://github.com/Aboroho/tasnim/actions/runs/47771489867): `prisma migrate deploy` on MySQL 8.4, exit 0 |
 | Prisma client generated for runtime | ✅ executed (CI) | `prisma generate` in CI produced the runtime client used by `nest build` and boot |
 | `nest build` / API boot | ✅ executed (CI) | `nest build` exit 0; `node apps/api/dist/main.js` booted and mapped the full route table |
 | Seed executed | ✅ executed (CI) | `prisma:seed` exit 0 against MySQL 8.4 (admin, stores, catalog and demo rows) |
@@ -17,10 +17,11 @@ _Last updated: 2026-12-06 (Phase 4 — frontend implemented and built; API runti
 | Frontend type-check | ✅ executed | `apps/web`: `tsc --noEmit` → exit 0 |
 | Frontend production build | ✅ executed | `apps/web`: `next build` → 24 routes compiled and prerendered, exit 0 |
 | Frontend browser QA / live API integration | ❌ **not executed** | API now boots in CI, but no browser session has been run against it |
-| CI runtime pipeline | ✅ green | Run 47707113618: web build, API typecheck + 14 tests, and MySQL migrate → seed → build → boot → `scripts/smoke.mjs` all pass |
+| CI runtime pipeline | ✅ green | Run 47771489867: web build, API typecheck + 25 tests, and MySQL migrate → seed → build → boot → `scripts/smoke.mjs` + `scripts/e2e.mjs` all pass |
+| Write-path E2E (catalog → purchase → order → return → exchange → transfer) | ✅ executed (CI) | `scripts/e2e.mjs` asserts stock invariants, landed cost, partial receipt, idempotent order replay, oversell and cancel guards |
 | Settlement payload field names | ⚠️ unverified | Provider does not publish per-parcel payout field names; normalizer accepts several spellings and stores raw snapshots |
 
-Nothing above that is marked "not executed" may be reported as working until Phase 4 verifies it.
+Anything marked "not executed" remains unverified; do not report it as working.
 
 ## Phase 1 — Workspace & tooling ✅
 
@@ -30,7 +31,7 @@ Nothing above that is marked "not executed" may be reported as working until Pha
 - Offline Prisma tooling (`apps/api/scripts/offline-prisma.mjs`) for schema validation, client types and DDL without the
   Prisma engine binaries.
 
-## Phase 2 — Database ✅ (defined, not migrated)
+## Phase 2 — Database ✅ (migrated in CI)
 
 - `apps/api/prisma/schema.prisma`: 64 models / 29 enums covering identity, stores, catalog, inventory & cost ledger,
   transfers, purchasing (partial receiving, landed-cost allocations), customers, orders (item-level delivery outcomes),
@@ -40,7 +41,7 @@ Nothing above that is marked "not executed" may be reported as working until Pha
 - Invariants encoded: non-negative stock guarded in SQL updates, append-only movements, archive-only deletion, no silent
   SKU rewrites, one active settlement allocation per order (`lineId` unique, `isActive`, supersede timestamps).
 
-## Phase 3 — API ✅ (code complete, unit-verified only)
+## Phase 3 — API ✅ (unit- and HTTP-verified in CI)
 
 Implemented modules:
 
@@ -75,21 +76,19 @@ API cross-cutting: global validation → typed 422 errors, global response envel
 allowlist, throttling (including login), session guard, permission guard, request context/request IDs, Swagger with cookie
 auth, static uploads.
 
-## Known gaps / risks carried into Phase 4
+## Known gaps / risks
 
-1. **No live MySQL run** — migrations, FK behaviour, generated-column assumptions, decimal precision and query plans are
-   unverified. Raw SQL reports target MySQL 8 syntax.
-2. **Prisma runtime missing in this sandbox** — `nest build`/boot cannot succeed here; generate the client with network
-   access on the target machine.
-3. **Steadfast payout line field names unconfirmed** — normalizer accepts common variants, raw payload is preserved, and
-   corrections exist. Verify against a real Payment ID before go-live.
-4. `@prisma/client/library` import emitted by the offline generator is patched to
-   `@prisma/client/runtime/library`, and `tsconfig` maps `.prisma/client/*`; standard `prisma generate` is expected to make
-   both workarounds unnecessary.
-5. Uploads use local disk (`UPLOAD_DIR`); Hostinger persistent-storage behaviour must be verified before production use.
-6. Rate limiting is in-memory (no Redis); acceptable for a single Node process.
+1. **No browser run yet** — CI proves the HTTP surface and write path, but nobody has clicked through the UI; phone
+   viewport, non-admin roles and form validation remain unverified until the walkthrough in `HANDOFF.md`.
+2. **Steadfast payout line field names unconfirmed** — the normalizer accepts common variants, raw payloads are preserved
+   and corrections exist, but no real Payment ID has been fetched. Verify before go-live.
+3. **Courier and settlement write paths are not exercised in CI** — CI runs without provider credentials; only the
+   unconfigured (`409 COURIER_NOT_CONFIGURED`) path is covered.
+4. Uploads use local disk (`UPLOAD_DIR`); Hostinger persistent-storage behaviour must be verified before production use.
+5. Rate limiting is in-memory (no Redis); acceptable for a single Node process.
+6. The file-only sandbox still cannot run `prisma generate` or MySQL; all runtime evidence comes from GitHub Actions.
 
-## Phase 4 — Frontend ✅ (implemented and built; runtime integration unverified)
+## Phase 4 — Frontend ✅ (implemented and built; browser integration unverified)
 
 `apps/web` implements the full navigation from `docs/frontend/ui.md`:
 
@@ -137,9 +136,9 @@ node --check scripts/smoke.mjs       # smoke script syntax verified
 prisma generate                      # attempted → blocked: binaries.prisma.sh unreachable
 ```
 
-Executed since: migrations, seed, API build/boot and the HTTP smoke test now pass in CI (run 47707113618), including
-authenticated reads for every listed store. Still not executed: HTTP calls **from the browser**, phone-viewport QA,
-non-admin role walkthrough, and one real Steadfast booking/settlement (CI runs without provider credentials).
+Executed since: migrations, seed, API build/boot, the read-only smoke suite and the write-path E2E now pass in CI
+(run 47771489867). Still not executed: HTTP calls **from the browser**, phone-viewport QA, non-admin role walkthrough,
+and one real Steadfast booking/settlement (CI runs without provider credentials).
 
 ## Runtime verification (executed in CI, not in this sandbox)
 
@@ -148,6 +147,9 @@ non-admin role walkthrough, and one real Steadfast booking/settlement (CI runs w
 - `apps/api/scripts/smoke.mjs` logs in with the seeded admin, selects an active store, checks `/auth/me` reflects it, then
   exercises health, auth rejection, every read endpoint, reports, dashboard, settings, roles/permissions, users, audit,
   variant search, courier ping and bad-password rejection; exits non-zero on any failure.
-- Latest verified run: PR #1 / run 47707113618 — all three jobs green.
+- `apps/api/scripts/e2e.mjs` drives the write path: catalog/product, supplier, purchase with an approved freight cost and
+  two partial receipts, order creation with idempotent replay, oversell and cancel guards, dispatch/delivery, return
+  receipt/inspection, exchange, inter-store transfer and reporting/audit checks.
+- Latest verified run: PR #1 / run 47771489867 — all three jobs green.
 - `prisma generate` and MySQL still cannot run in this file-only sandbox, so any further runtime claim must come from CI or
   a real machine.

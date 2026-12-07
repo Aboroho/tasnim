@@ -19,8 +19,12 @@ pre-1.0 and phases are the release boundaries.
 - Runtime verification tooling: `apps/api/scripts/smoke.mjs` + `pnpm smoke`, and GitHub Actions CI with a MySQL 8.4
   service that migrates, seeds, boots and smoke-tests the API and builds the web app.
 - Frontend verification executed: `tsc --noEmit` and `next build` both exit 0 (24 routes).
-- Runtime verification executed in CI (PR #1, run 47707113618): MySQL 8.4 `migrate deploy`, seed, `nest build`, API boot
-  and the HTTP smoke suite all pass.
+- Runtime verification executed in CI (PR #1, run 47771489867): MySQL 8.4 `migrate deploy`, seed, `nest build`, API boot,
+  the HTTP smoke suite and the write-path E2E all pass.
+- `apps/api/scripts/e2e.mjs` + `pnpm test:e2e`: catalog/product creation, supplier, purchase with an approved freight cost
+  and two partial receipts, order with idempotent replay, oversell/cancel guards, dispatch/delivery, return and
+  inspection, exchange, inter-store transfer and report/audit assertions over HTTP.
+- Unit coverage for the shared SKU normalization, BD phone, money formatting and order-transition rules.
 
 ### Fixed — Phase 4 runtime findings
 
@@ -31,6 +35,8 @@ pre-1.0 and phases are the release boundaries.
   `Prisma.raw`, producing invalid SQL. The pattern is now a bound parameter.
 - CI annotations now surface the exception stack from `api.log`, and smoke failures print the error code/message, not
   just the HTTP status.
+- Order creation ignored `orderDiscount`, `shippingCharge` and `packagingCharge`, storing a total and COD amount without
+  them; charges now flow through `computeOrderTotals`, and editing items preserves existing charges unless overridden.
 
 ### Added — Phase 3 (API)
 

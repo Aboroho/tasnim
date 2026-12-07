@@ -7,9 +7,9 @@ Production-oriented monorepo for a two-store women's shoes & bags retailer in Ba
 - **Shared**: `@tasnim/shared` — enums, permission catalog, SKU rules, money helpers, Zod schemas
 
 > **Implementation status:** see [`IMPLEMENTATION_STATUS.md`](./IMPLEMENTATION_STATUS.md) and [`HANDOFF.md`](./HANDOFF.md).
-> The API code is written and type-checks; **no MySQL migration, seed, boot or end-to-end test has been executed in this
-> environment** because MySQL and the Prisma query engine binaries are unavailable here. Do not treat the schema as
-> verified against a live database until Phase 4 integration does so.
+> Migrations, seed, API build/boot, the read-only smoke suite and a full write-path end-to-end test run in CI against
+> MySQL 8.4 (latest green run: `47771489867`). Browser/phone QA, non-admin role walkthrough and live Steadfast calls are
+> still unverified — see the status file before making production claims.
 
 ---
 
@@ -50,7 +50,9 @@ The account is created with `mustChangePassword=true`; change it on first login.
 | Command | What it does |
 | --- | --- |
 | `pnpm typecheck` | Builds `@tasnim/shared` then type-checks every package |
-| `pnpm test` | API Jest unit tests |
+| `pnpm test` | API Jest unit tests (money, SKUs, phones, courier/return mapping) |
+| `pnpm smoke` | Read-only HTTP checks against a running API |
+| `pnpm test:e2e` | Full write-path business flow against a seeded database (mutates only uniquely named records) |
 | `pnpm build` | Builds shared, API and web |
 | `pnpm db:deploy` | Applies committed migrations in production |
 | `pnpm db:seed` | Idempotent reference-data seed |

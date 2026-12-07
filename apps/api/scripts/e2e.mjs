@@ -379,8 +379,16 @@ async function main() {
     `${valuationRows?.length ?? 0} rows`,
   );
 
-  const audit = await api('GET', `/api/v1/audit-logs?entityType=Order&entityId=${order.id}&pageSize=10`);
-  check('audit trail recorded the order flow', (audit.items?.length ?? 0) > 0, `${audit.items?.length ?? 0} entries`);
+  const audit = await api(
+    'GET',
+    `/api/v1/audit-logs?entityType=Order&entityId=${order.id}&pageSize=10`,
+  );
+  const auditRows = Array.isArray(audit) ? audit : audit?.items ?? [];
+  check(
+    'audit trail recorded the order flow',
+    auditRows.some((entry) => entry.entityType === 'Order' && entry.entityId === order.id),
+    `${auditRows.length} entries`,
+  );
 
   console.log(`\nE2E complete: ${passed} passed, ${failed} failed.`);
   if (failed > 0) process.exitCode = 1;

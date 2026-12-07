@@ -211,6 +211,7 @@ export class OrdersService {
 
   private async prepareLines(
     items: Array<OrderItemInputDto & { quantity: number }>,
+    charges: { orderDiscount?: string | null; shippingCharge?: string | null; packagingCharge?: string | null } = {},
   ): Promise<{ lines: PreparedLine[]; totals: ReturnType<typeof computeOrderTotals> }> {
     const variantIds = items.map((item) => item.variantId);
     const variants = (await this.prisma.productVariant.findMany({
@@ -267,6 +268,9 @@ export class OrdersService {
         quantity: line.quantity,
         lineDiscount: line.lineDiscount,
       })),
+      orderDiscount: charges.orderDiscount,
+      shippingCharge: charges.shippingCharge,
+      packagingCharge: charges.packagingCharge,
     });
     resolved.forEach((line, index) => {
       line.lineTotal = totals.lines[index].lineTotal;
@@ -326,7 +330,11 @@ export class OrdersService {
     if (!channel || !channel.isActive) throw Errors.validation('Sales channel is not available');
 
     const merged = this.mergeItems(dto.items);
-    const { lines, totals } = await this.prepareLines(merged);
+    const { lines, totals } = await this.prepareLines(merged, {
+      orderDiscount: dto.orderDiscount,
+      shippingCharge: dto.shippingCharge,
+      packagingCharge: dto.packagingCharge,
+    });
     if (compare(totals.totalAmount, '0') < 0) throw Errors.validation('Order total cannot be negative');
 
     const customer = await this.resolveCustomer(dto);
@@ -450,18 +458,22 @@ export class OrdersService {
     }
 
     const usingNewItems = Boolean(dto.items?.length);
+    const lineDiscountSum = add(...order.items.map((item) => item.lineDiscount.toString()));
+    const existingOrderDiscount = compare(order.discountTotal.toString(), lineDiscountSum) > 0
+      ? subtract(order.discountTotal.toString(), lineDiscountSum)
+      : '0';
     let lines: PreparedLine[] | null = null;
     let totals: ReturnType<typeof computeOrderTotals> | null = null;
     if (usingNewItems) {
       const merged = this.mergeItems(dto.items!);
-      const prepared = await this.prepareLines(merged);
+      const prepared = await this.prepareLines(merged, {
+        orderDiscount: dto.orderDiscount ?? existingOrderDiscount,
+        shippingCharge: dto.shippingCharge ?? order.shippingCharge.toString(),
+        packagingCharge: dto.packagingCharge ?? order.packagingCharge.toString(),
+      });
       lines = prepared.lines;
       totals = prepared.totals;
     } else {
-      const lineDiscountSum = add(...order.items.map((item) => item.lineDiscount.toString()));
-      const existingOrderDiscount = compare(order.discountTotal.toString(), lineDiscountSum) > 0
-        ? subtract(order.discountTotal.toString(), lineDiscountSum)
-        : '0';
       const totalsInput = {
         items: order.items.map((item) => ({
           unitPrice: item.unitPrice.toString(),
